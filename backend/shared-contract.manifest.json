@@ -1,6 +1,6 @@
 {
-  "config/moduleRegistry.js": "dacdc15c11e51eceadeb17dc3b01341e3d754a99b929777fcf390936d29ba247",
-  "config/permissions.js": "783113d2a1ef8938e4199710e3e1b5d05747a6eaea0693ce43c3444be46dc401",
+  "config/moduleRegistry.js": "53f24c7d3d7d4bb5f268f99691cb799bf6447f89a0ac2bc1e862fd72a4e92229",
+  "config/permissions.js": "27ad8cf212b0887bc929143b95d6a0e21ff19fce5bdf8c19418b43a3b742c1f0",
   "middlewares/auth.js": "deedb10acdba735fa59426cc18bbc436cf1956967b62a5167d8df259d6acffad",
   "middlewares/portalGuard.js": "bfbb22d974441a2cec30512530ace7c72949154df43ed264e869bdf9f9091211",
   "middlewares/rbac.js": "958b61d9970e0d31413fa62ec706312fe68cb93b18f250ae6e4f1da62c26609e",

@@ -1,5 +1,37 @@
-import { registryForClient, keysForGrant } from '../config/moduleRegistry.js';
+import { registryForClient, keysForGrant, getModule, getSubmodule, portalsOf } from '../config/moduleRegistry.js';
 import { currentPortal } from '../config/portal.js';
+
+/**
+ * SCOPE: WHICH PORTALS' CELLS A SAVE MAY CHANGE.
+ *
+ * Every helper below takes a `portal` argument that defaults to this
+ * deployment's portal - a save changes only its own cells and keeps the other
+ * portal's as stored. The unified Roles & Permissions screen shows BOTH
+ * portals' modules on one page (same `roles` / `users` documents, one
+ * database), so it sends `scope: 'all'`: `null` here means "every portal", and
+ * the request then decides every cell. Anything that does not send the flag -
+ * the User Management access modal, older clients - keeps the merge.
+ */
+export const ALL_PORTALS_SCOPE = 'all';
+
+export const portalForScope = (scope) => (scope === ALL_PORTALS_SCOPE ? null : currentPortal());
+
+/**
+ * The whole registry, both portals, each module and sub-module tagged with the
+ * portals that serve it - what the unified screen groups its rows by.
+ */
+export const unifiedRegistry = () =>
+  registryForClient(null).map((mod) => {
+    const raw = getModule(mod.key);
+    return {
+      ...mod,
+      portals: portalsOf(raw),
+      submodules: mod.submodules.map((sub) => ({
+        ...sub,
+        portals: portalsOf({ portals: getSubmodule(mod.key, sub.key)?.submodule?.portals ?? raw?.portals }),
+      })),
+    };
+  });
 
 /**
  * A grants save that can only change THIS portal's cells.
@@ -155,7 +187,13 @@ export const normaliseRoleSave = ({ storedGrants = [], storedPermissions = [], i
     .filter(([cell]) => served.has(cell))
     .map(([, n]) => n.key));
 
-  const flat = new Set((storedPermissions || []).filter((k) => !narrowedKeys.has(k)));
+  // A key this portal's matrix can express is decided by the ticks in this save,
+  // never by a stale flat entry. Keeping those made an unticked cell impossible
+  // to revoke (e.g. a legacy flat `view_inventory` kept every Inventory screen
+  // open after the admin left only the Dashboard ticked). Keys the matrix does
+  // not serve here (other portal, HRMS tiers) are kept as stored.
+  const servedKeys = servedPermissionKeys(portal);
+  const flat = new Set((storedPermissions || []).filter((k) => !narrowedKeys.has(k) && !servedKeys.has(k)));
   const cells = [];
   for (const g of withDerived(storedGrants.filter((x) => served.has(cellKey(x))), servedIncoming)) {
     const narrowed = NARROWED_CELLS[cellKey(g)];
@@ -202,4 +240,5 @@ export const matrixRules = () => ({
 export default {
   servedCellKeys, mergeServedGrants, servedPermissionKeys, mergeServedPermissions,
   normaliseRoleSave, normaliseExtraGrants, matrixRules, NARROWED_CELLS, DERIVED_CELLS,
+  ALL_PORTALS_SCOPE, portalForScope, unifiedRegistry,
 };

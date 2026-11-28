@@ -53,6 +53,22 @@ export const adminApi = {
   },
 
   /**
+   * Both panels' modules (ERP and Customer Portal), each tagged by portal, for
+   * the unified Roles & Permissions screen. One database, so one page can
+   * configure both.
+   */
+  getUnifiedRegistry: async () => {
+    const response = await api.get('/roles/registry', { params: { scope: 'all' } });
+    return response.data.data;
+  },
+
+  /** Extra access for one account across BOTH panels (unified screen). */
+  updateUserAccessAllPanels: async (userId, extraGrants) => {
+    const response = await api.put(`/users/${userId}/access`, { extraGrants, scope: 'all' });
+    return response.data.data;
+  },
+
+  /**
    * The eight HRMS roles, read-only — same screen, same data the HRMS
    * settings page shows, fetched from the same server-side function so the
    * two views can never disagree.

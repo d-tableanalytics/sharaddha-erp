@@ -24,6 +24,7 @@ import {
   grantsForUser,
 } from '../../utils/roleResolver.js';
 import { validateGrants, compileGrants } from '../../config/moduleRegistry.js';
+import { normaliseExtraGrants, ALL_PORTALS_SCOPE } from '../../utils/portalGrants.js';
 
 /**
  * Roles an admin may assign.
@@ -686,7 +687,20 @@ export const updateUserAccess = async (req, res, next) => {
      */
     if (denyIfRoleCombinationInvalid(res, target.role, target.roles)) return;
 
-    target.extraGrants = grants;
+    // The unified Roles & Permissions screen shows both portals' cells and sends
+    // `scope: 'all'`: it decides every cell, under the same derived / narrowed
+    // rules a role save uses (utils/portalGrants.js). Without the flag this path
+    // is unchanged and replaces the list with what was sent.
+    if (req.body?.scope === ALL_PORTALS_SCOPE) {
+      const next = normaliseExtraGrants({
+        storedGrants: (target.extraGrants || []).map((g) => (g.toObject ? g.toObject() : g)),
+        incomingGrants: grants,
+      }, null);
+      if (next.error) return res.status(400).json({ success: false, message: next.error });
+      target.extraGrants = next.grants;
+    } else {
+      target.extraGrants = grants;
+    }
     await target.save({ validateBeforeSave: false });
     await recordAudit(req.user, 'User Extra Access Changed', `${target.email}: extra access updated`, req, {
       meta: { userId: String(target._id), before: extraBefore, after: (target.extraGrants || []).map((g) => (g.toObject ? g.toObject() : g)) },
