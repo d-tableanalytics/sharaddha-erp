@@ -130,6 +130,9 @@ export const impliedHrmsRoleKeys = (user) => {
  * @returns {string[]}
  */
 export const effectiveHrmsRoleKeys = (user) => {
+  // Per-user model (User Permissions screen): the account's own ticks are the
+  // whole answer, so HRMS roles stored on the account no longer add to them.
+  if (user?.accessMode === 'user') return impliedHrmsRoleKeys(user);
   const explicit = Array.isArray(user?.roles) ? user.roles : [];
   return [...new Set([...explicit, ...impliedHrmsRoleKeys(user)])];
 };

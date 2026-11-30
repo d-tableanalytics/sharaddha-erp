@@ -25,6 +25,7 @@ import {
 } from '../../utils/roleResolver.js';
 import { validateGrants, compileGrants } from '../../config/moduleRegistry.js';
 import { normaliseExtraGrants, ALL_PORTALS_SCOPE } from '../../utils/portalGrants.js';
+import { planUserPermissions } from '../../utils/userPermissions.js';
 
 /**
  * Roles an admin may assign.
@@ -719,6 +720,51 @@ export const updateUserAccess = async (req, res, next) => {
         grants: grantsForUser(updated),
       },
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PUT /users/:id/permissions - the User Permissions screen.
+ *
+ * Sets the account's OWN permissions for both panels: from this save on, what
+ * is ticked is everything the account holds and its role grants nothing
+ * (accessMode 'user'). See utils/userPermissions.js for what is stored.
+ * Admin-only, like extra access; the route also demands the Edit cell.
+ */
+export const updateUserPermissions = async (req, res, next) => {
+  try {
+    if (!canManageAllUsers(req.user)) {
+      return res.status(403).json({ success: false, message: 'Only an administrator can change the permissions of an account.' });
+    }
+
+    const target = await User.findById(req.params.id);
+    if (!target) return res.status(404).json({ success: false, message: 'User not found' });
+    {
+      const blocked = actOnAccountProblem(req.user, target);
+      if (blocked) return sendProblem(res, blocked);
+    }
+    if (denyIfRoleCombinationInvalid(res, target.role, target.roles)) return;
+
+    const plan = planUserPermissions({ actor: req.user, target, incomingGrants: req.body?.grants });
+    if (plan.status) {
+      return res.status(plan.status).json({ success: false, message: plan.message, ...(plan.code ? { code: plan.code } : {}) });
+    }
+
+    target.accessMode = plan.accessMode;
+    target.userGrants = plan.userGrants;
+    target.userPermissions = plan.userPermissions;
+    await target.save({ validateBeforeSave: false });
+
+    const updated = target.toObject();
+    delete updated.password;
+    const permissions = resolveUserPermissions(updated);
+    await recordAudit(req.user, 'User Permissions Changed', `${target.email}: permissions updated`, req, {
+      meta: { userId: String(target._id), before: plan.before, after: { accessMode: plan.accessMode, permissions } },
+    });
+
+    res.status(200).json({ success: true, data: { ...updated, permissions, grants: grantsForUser(updated) } });
   } catch (error) {
     next(error);
   }

@@ -926,7 +926,7 @@ export async function assignEmployeeRoles(id, roleKeys, actor, portalActor = nul
     );
   }
 
-  const user = await User.findById(emp.userId).select('role roles extraGrants status').lean();
+  const user = await User.findById(emp.userId).select('role roles extraGrants status accessMode userGrants userPermissions').lean();
   if (!user) throw new HrmsNotFoundError('Employee login');
 
   /*
@@ -1007,7 +1007,7 @@ export async function resetEmployeePassword(id, actor, portalActor = null) {
     throw new HrmsForbiddenError('Use Change Password on your profile to change your own password.');
   }
   if (portalActor && !isUnrestricted(portalActor)) {
-    const target = await User.findById(emp.userId).select('role extraGrants status').lean();
+    const target = await User.findById(emp.userId).select('role extraGrants status accessMode userGrants userPermissions').lean();
     if (target) {
       const blocked = actOnAccountProblem(portalActor, target);
       if (blocked) throw new HrmsForbiddenError(blocked.message);
@@ -1072,10 +1072,10 @@ export async function changeWorkEmail(id, newEmail, actor, portalActor = null) {
     );
   }
 
-  const live = await User.findById(emp.userId).select('email role extraGrants status').lean();
+  const live = await User.findById(emp.userId).select('email role extraGrants status accessMode userGrants userPermissions').lean();
   const archived = live
     ? null
-    : await ArchivedUser.findById(emp.userId).select('email role extraGrants status').lean();
+    : await ArchivedUser.findById(emp.userId).select('email role extraGrants status accessMode userGrants userPermissions').lean();
   const account = live ?? archived;
   if (!account) throw new HrmsNotFoundError('Employee login');
 

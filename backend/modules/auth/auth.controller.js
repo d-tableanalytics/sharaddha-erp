@@ -36,6 +36,7 @@ import { listBrands } from '../../utils/brandRegistry.js';
 import { hasPermission, PERMISSIONS } from '../../middlewares/rbac.js';
 // Keeps the HRMS employee record in step with a self-service profile edit.
 import { syncUserSafely } from '../hrms/employees/employeeSync.service.js';
+import { effectiveHrmsRoleKeys } from '../../utils/hrmsAccessBridge.js';
 
 const MANAGES_ACCOUNTS = [
   PERMISSIONS.MANAGE_USERS, PERMISSIONS.MANAGE_CUSTOMER_USERS,
@@ -488,7 +489,7 @@ export const accessVersionOf = (user) => createHash('sha1')
 /** GET /auth/access-version - the fingerprint alone, for cheap polling. */
 export const getAccessVersion = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user.id || req.user._id).select('role status extraGrants').lean();
+    const user = await User.findById(req.user.id || req.user._id).select('role status extraGrants accessMode userGrants userPermissions').lean();
     if (!user) return res.status(401).json({ success: false, message: 'User not found' });
     res.set('Cache-Control', 'no-store');
     res.status(200).json({ success: true, data: { accessVersion: accessVersionOf(user) } });
@@ -530,10 +531,12 @@ export const getMe = async (req, res, next) => {
          * guaranteed to 403, whether to fetch the actor at all. Derived from
          * `roles[]` by the same predicate the server uses, so it cannot drift.
          */
-        hrms: {
-          roleKeys: (user.roles ?? []).filter(isHrmsRoleKey),
-          hasAccess: (user.roles ?? []).some(isHrmsRoleKey),
-        },
+        hrms: (() => {
+          // A per-user account's HRMS access is its ticks (effectiveHrmsRoleKeys),
+          // the same answer the HRMS guard gives; others are unchanged.
+          const keys = (user.accessMode === 'user' ? effectiveHrmsRoleKeys(user) : (user.roles ?? [])).filter(isHrmsRoleKey);
+          return { roleKeys: keys, hasAccess: keys.length > 0 };
+        })(),
       },
     });
   } catch (error) {

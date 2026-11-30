@@ -1,6 +1,6 @@
 import express from 'express';
 import {
-  getUsers, createUser, updateUser, updateUserRole, resetUserPassword, updateUserAccess,
+  getUsers, createUser, updateUser, updateUserRole, resetUserPassword, updateUserAccess, updateUserPermissions,
 } from './user.controller.js';
 import { protect } from '../../middlewares/auth.js';
 import { authorize, authorizeModule, PERMISSIONS } from '../../middlewares/rbac.js';
@@ -56,5 +56,8 @@ router.put('/:id/password', canEdit, passwordLimiter, auditLogger('Reset User Pa
 // Extra per-account access. Admin-only, and the handler refuses anyone else
 // outright - handing out permissions is not part of managing customers.
 router.put('/:id/access', canEdit, auditLogger('Update User Access'), updateUserAccess);
+// The account's own permissions (User Permissions screen): from the first save on,
+// what is ticked is all the account holds. Admin-only, checked in the handler.
+router.put('/:id/permissions', canEdit, auditLogger('Update User Permissions'), updateUserPermissions);
 
 export default router;

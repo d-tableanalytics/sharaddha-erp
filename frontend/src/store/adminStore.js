@@ -40,7 +40,7 @@ export const useAdminStore = create((set, get) => ({
       set((state) => ({ users: [newUser, ...state.users] }));
       // `hrms` rides along so the screen can report the employee record that
       // was created with the account. Null for a customer, which never gets one.
-      return { success: true, hrms };
+      return { success: true, hrms, user: newUser };
     } catch (err) {
       return { success: false, error: err.response?.data?.message || "Failed to create user" };
     }
@@ -184,6 +184,17 @@ export const useAdminStore = create((set, get) => ({
     } catch (err) {
       set({ accessError: err.response?.data?.message || "Failed to load roles and permissions", accessLoading: false });
       return false;
+    }
+  },
+
+  /** Save one account's own permissions (both panels). The role then grants nothing. */
+  saveUserPermissions: async (userId, grants) => {
+    try {
+      const updated = await adminApi.updateUserPermissions(userId, grants);
+      set((state) => ({ users: state.users.map((u) => (u._id === userId ? { ...u, ...updated } : u)) }));
+      return { success: true, user: updated };
+    } catch (err) {
+      return { success: false, error: err.response?.data?.message || "Failed to save permissions" };
     }
   },
 
