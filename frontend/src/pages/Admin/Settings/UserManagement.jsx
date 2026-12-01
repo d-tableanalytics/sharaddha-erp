@@ -12,7 +12,7 @@ import { UserPlus, Shield, Mail, Search, X, Pencil, KeyRound, SlidersHorizontal 
 import { TableSkeleton } from '../../../components/ui/TableSkeleton';
 import { StaffUsersView } from './access/StaffUsersView';
 import { UserAccessViewDialog, UserPermissionsEditorDialog } from './access/UserAccessDialogs';
-import { RoleSelect } from './access/accessUi';
+import { RoleSelect, isDeletableRole } from './access/accessUi';
 import toast from 'react-hot-toast';
 import {
   canOpenUserManagement, canManageAllUsers, canManageAccount, assignableRolesFor, canManageRoles, canAction,
@@ -221,7 +221,7 @@ export const UserManagement = ({ audience = 'internal' }) => {
   const isCustomerAudience = audience === 'customers';
   const {
     users, fetchUsers, loading, createUser, updateUser, resetUserPassword,
-    roles, fetchAssignableRoles, createRole,
+    roles, fetchAssignableRoles, createRole, deleteRole,
   } = useAdminStore();
   const { user } = useUserStore();
   const [showAdd, setShowAdd] = useState(false);
@@ -283,6 +283,30 @@ export const UserManagement = ({ audience = 'internal' }) => {
     toast.success(`Role "${res.role.name}" added`);
     return res.role.name;
   };
+  // The bin next to a custom role in the same dropdown. The server refuses a
+  // built-in role or one that accounts still hold, and says why.
+  const mayDeleteRole = isAdmin && canAction(user, 'administration', 'roles', 'delete');
+  const removeRole = async (name) => {
+    const role = roles.find((r) => r.name === name);
+    if (!isDeletableRole(role)) {
+      toast.error(`"${name}" is a built-in role and cannot be deleted.`);
+      return false;
+    }
+    const res = await deleteRole(role._id);
+    if (!res.success) {
+      toast.error(res.error || 'Failed to delete role');
+      return false;
+    }
+    toast.success(`Role "${name}" deleted`);
+    const fallback = addLevels.find((l) => l !== name) || '';
+    setForm((f) => (f.accessLevel === name ? { ...f, accessLevel: fallback } : f));
+    return true;
+  };
+  const roleOption = (lvl) => ({
+    value: lvl,
+    label: lvl,
+    deletable: isDeletableRole(roles.find((r) => r.name === lvl)),
+  });
 
   // The roles a Super Admin has created. Only an actor who may manage every
   // account can assign one, so nobody else pays for the fetch.
@@ -842,9 +866,10 @@ export const UserManagement = ({ audience = 'internal' }) => {
               ) : (
                 <RoleSelect
                   value={form.accessLevel}
-                  options={addLevels.map((lvl) => ({ value: lvl, label: lvl }))}
+                  options={addLevels.map(roleOption)}
                   onChange={(accessLevel) => setForm((f) => ({ ...f, accessLevel }))}
                   onAddRole={mayCreateRole ? addRole : null}
+                  onDeleteRole={mayDeleteRole ? removeRole : null}
                 />
               )}
             </Field>
@@ -965,9 +990,10 @@ export const UserManagement = ({ audience = 'internal' }) => {
                 ) : (
                   <RoleSelect
                     value={editForm.accessLevel}
-                    options={editLevels.map((lvl) => ({ value: lvl, label: lvl }))}
+                    options={editLevels.map(roleOption)}
                     onChange={(accessLevel) => setEditForm((f) => ({ ...f, accessLevel }))}
                     onAddRole={mayCreateRole ? addRole : null}
+                    onDeleteRole={mayDeleteRole ? removeRole : null}
                     disabled={!isAdmin}
                     title={isAdmin ? undefined : 'Only an administrator can change an account role.'}
                   />
