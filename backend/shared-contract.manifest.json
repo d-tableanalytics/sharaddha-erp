@@ -1,6 +1,6 @@
 {
-  "config/moduleRegistry.js": "dacdc15c11e51eceadeb17dc3b01341e3d754a99b929777fcf390936d29ba247",
-  "config/permissions.js": "783113d2a1ef8938e4199710e3e1b5d05747a6eaea0693ce43c3444be46dc401",
+  "config/moduleRegistry.js": "53f24c7d3d7d4bb5f268f99691cb799bf6447f89a0ac2bc1e862fd72a4e92229",
+  "config/permissions.js": "27ad8cf212b0887bc929143b95d6a0e21ff19fce5bdf8c19418b43a3b742c1f0",
   "middlewares/auth.js": "deedb10acdba735fa59426cc18bbc436cf1956967b62a5167d8df259d6acffad",
   "middlewares/portalGuard.js": "bfbb22d974441a2cec30512530ace7c72949154df43ed264e869bdf9f9091211",
   "middlewares/rbac.js": "958b61d9970e0d31413fa62ec706312fe68cb93b18f250ae6e4f1da62c26609e",
@@ -15,6 +15,6 @@
   "shared/permissions/matrix.js": "67197b3621427b91d53908eae511207d737d575206bcb757b840a118357bedfb",
   "utils/brandRegistry.js": "7284ae7ed412dc54a81bd5bdf4180c3d625e04ae8a0a8bb3ba570f9f9e1b5aae",
   "utils/hrmsRoleGuard.js": "fd597f1ab51273f86d0da4b0ee457b51f9d713548223693a4410225315dabb9b",
-  "utils/roleResolver.js": "6347a1999f1adebaf44ce06697f56442afa76f7bfcbb7e73b0d393b367e2ad0a",
+  "utils/roleResolver.js": "102868d395b74f427a007f4841f7edf972fc738337eb7986fb157be9159c204f",
   "utils/tokens.js": "8025d16bd5960a48798e402a2a4a05430b0d8db74c38c5f8b04103731d567cdd"
 }
