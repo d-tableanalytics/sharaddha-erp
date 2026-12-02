@@ -182,17 +182,26 @@ Then two fences, in this order:
 `npm run verify:rbac` compares the compiled-in baselines against the frozen
 pre-RBAC role map, without a database — run it in either repository.
 
-### Two role editors
+### One role editor, served by both portals
 
-Both portals now have a Roles & Permissions screen, each showing only the
-modules it serves. The Customer Portal's save paths (role grants, the legacy
-flat list, per-account extras) MERGE: they take that portal's cells from the
-request and keep every other cell as stored — see its
-`backend/utils/portalGrants.js`. This repository's save paths still REPLACE,
-and stay safe only because this screen seeds its draft from every stored cell
-and sends them all back. Note that it seeds from `baselineGrants ∪ grants`, so a
-baseline cell unticked in the Customer Portal comes back ticked the next time a
-role is opened and saved here.
+Both portals serve the SAME Roles & Permissions screen
+(`frontend/src/pages/Admin/Settings/access/` — `AccessControlPanel.jsx` and
+`accessMatrix.js`, byte-identical in both repositories). It shows every module
+of BOTH panels, grouped ERP / Customer Portal / both, lists each role's
+accounts, and edits either a role's matrix or one account's extra access.
+
+- It reads `GET /roles/registry?scope=all` (every module, tagged by portal)
+  and saves with `scope: 'all'` (`PATCH /roles/:id`, `POST /roles`,
+  `PUT /users/:id/access`). With that flag the request decides every cell;
+  `backend/utils/portalGrants.js` (identical in both) still applies the
+  narrowed / derived rules.
+- WITHOUT the flag every save path keeps the old behaviour: only this portal's
+  cells change and the other portal's are kept as stored. User Management's
+  access modal and any older client are unaffected.
+- The screen seeds a role from `grants ∪ legacyGrants ∪ narrowed flat keys`, so
+  what is ticked is what the role holds, and a save converts legacy flat keys
+  into cells rather than dropping them. A role is never seeded from its
+  baseline any more.
 
 ---
 

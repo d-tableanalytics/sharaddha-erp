@@ -1,4 +1,4 @@
-import { isSuperAdmin } from '../../utils/permissions';
+import { canAction } from '../../utils/permissions';
 
 /**
  * Is this delegated task overdue — the ONE answer every Delegation view uses.
@@ -39,12 +39,23 @@ export const isWebUrl = (url) => /^https?:\/\//i.test(String(url ?? '').trim());
  * asks (`relationTo` in delegation.controller.js), so the drawer offers only
  * what the server will accept.
  */
-const MANAGER_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
+/**
+ * MIRRORS `isManager` in modules/delegation/delegation.controller.js, which is
+ * the authority. Both ask the Work Queue Administration View cell now; it was a
+ * hardcoded list of these four role names on both sides, so the matrix could
+ * not add a supervisory role or take one out.
+ *
+ * The four names still admit while `administer_work_queue` reaches the stored
+ * role rows - see LEGACY_MANAGER_ROLES on the server, and delete both lists
+ * together once `npm run roles:baseline:apply` has run.
+ */
+const LEGACY_MANAGER_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
 export function relationTo(task, user) {
   const userId = user?._id ?? user?.id;
-  const manager = MANAGER_ROLES.includes(user?.role) || isSuperAdmin(user);
+  const manager = canAction(user, 'work_queue', 'administration', 'view')
+    || LEGACY_MANAGER_ROLES.includes(user?.role);
   const assigner = sameId(task?.assignerId, userId);
   const doer = sameId(task?.doerId, userId);
   return { owner: manager || assigner, assigner, doer };

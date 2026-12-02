@@ -8,9 +8,11 @@
  *   Admin / Super Admin   every stage. They are accountable for the workflow
  *                         as a whole, and an order's progress is the thing
  *                         they are accountable FOR.
- *   Everyone else         only the stages their role is attached to — the ones
+ *   An attached role      only the stages their role is attached to — the ones
  *                         they close, and the ones they own but somebody else
  *                         records. Nothing else.
+ *   An unattached role    every stage. Nobody has scoped them, so there is no
+ *                         scope to apply; see the note in visibleStagesFor.
  *
  * "Attached to" is read from the STAGE MASTER, not from a constant, for the
  * same reason My Tasks reads it there: §37 lets an administrator reassign a
@@ -72,6 +74,30 @@ export async function visibleStagesFor(user) {
 
     if (attached.includes(user.role)) visible.push(m.stageNumber);
   }
+
+  /*
+   * ── HAS ANYBODY SCOPED THIS ROLE? ──────────────────────────────────────
+   *
+   * A role attached to NO stage master at all used to come away with `[]`, and
+   * `[]` reads as "scoped to nothing": the FMS screens opened — the sidebar
+   * offered them, the route guard admitted, `view_o2d` was ticked — and showed
+   * a stage list with no stages in it and an order tracker with no progress.
+   * Every custom role lands here, and so do Management and any built-in role an
+   * administrator has not named on a stage.
+   *
+   * The scope exists to narrow a role that WORKS some stages to the stages it
+   * works. A role nobody has attached to anything was never narrowed; reading
+   * its absence from every master as a deliberate exclusion is the same mistake
+   * `utils/brandAccess.js` records for the per-account brand flags, and it
+   * produces the same symptom — an authorised screen that arrives empty.
+   *
+   * So: attached to one or more stages -> those stages, exactly as before.
+   * Attached to none -> unscoped (`null`), the same answer an administrator
+   * gets. It grants nothing: `view_o2d` is still what decides whether the
+   * screen opens at all, and every stage ACTION keeps its own permission.
+   */
+  if (visible.length === 0) return null;
+
   return visible;
 }
 

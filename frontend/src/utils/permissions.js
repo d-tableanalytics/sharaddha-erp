@@ -58,6 +58,10 @@ export const PERMISSIONS = {
   // Inventory Management System. The full set is mirrored so the map does not
   // need reopening for each module; only the M1 four are used by any screen yet.
   VIEW_INVENTORY: "view_inventory",
+  // Per-screen view keys. MIRRORS backend/config/permissions.js.
+  VIEW_INVENTORY_DASHBOARD: "view_inventory_dashboard",
+  VIEW_INVENTORY_HEALTH: "view_inventory_health",
+  VIEW_INVENTORY_IMPORT: "view_inventory_import",
   MANAGE_INVENTORY_MASTER: "manage_inventory_master",
   MANAGE_BOX_NUMBER: "manage_box_number",
   CONFIGURE_INVENTORY: "configure_inventory",
@@ -118,7 +122,41 @@ export const PERMISSIONS = {
   COMPLETE_WORK_QUEUE_TASK: "complete_work_queue_task",
   MANAGE_WORK_QUEUE: "manage_work_queue",
   MANAGE_WORK_QUEUE_TRASH: "manage_work_queue_trash",
+  /**
+   * Works the WHOLE Work Queue - everybody's tasks, not just your own, and the
+   * reassign/verify/stop controls. MIRRORS backend/config/permissions.js.
+   * Deliberately not MANAGE_WORK_QUEUE, which every task-doer holds.
+   */
+  ADMINISTER_WORK_QUEUE: "administer_work_queue",
   VIEW_WORK_QUEUE_ACTIVITY: "view_work_queue_activity",
+
+  /**
+   * ── READ-ONLY VIEW KEYS ─────────────────────────────────────────────────
+   *
+   * MIRRORS backend/config/permissions.js. Eight screens used to spell their
+   * View cell with the key that also authorises writing them, so "View only"
+   * was not a thing they could be granted. Each has a read key now; the old key
+   * stays a `legacyView` admitter on its cell, so nothing a role reaches today
+   * stops being reachable.
+   */
+  VIEW_CREATE_BOOKING: "view_create_booking",
+  VIEW_PRODUCT_CONTENT: "view_product_content",
+  VIEW_BRANDS: "view_brands",
+  VIEW_INDENT_ASSIGNMENT: "view_indent_assignment",
+  VIEW_O2D_MASTERS: "view_o2d_masters",
+  VIEW_WORK_QUEUE_TRASH: "view_work_queue_trash",
+  VIEW_ADMIN_OVERVIEW: "view_admin_overview",
+  VIEW_CUSTOMER_USERS: "view_customer_users",
+  VIEW_USERS: "view_users",
+  VIEW_ROLES: "view_roles",
+
+  /** Customer Management's writes, split per action. MIRRORS the backend. */
+  CREATE_CUSTOMER_USERS: "create_customer_users",
+  EDIT_CUSTOMER_USERS: "edit_customer_users",
+  DELETE_CUSTOMER_USERS: "delete_customer_users",
+
+  /** Choose which tier price a booking is quoted at. MIRRORS the backend. */
+  SET_BOOKING_PRICING: "set_booking_pricing",
 
   ACCESS_HRMS: "access_hrms",
   MANAGE_HRMS_TEAM: "manage_hrms_team",
@@ -200,6 +238,9 @@ export const FALLBACK_ROLE_PERMISSIONS = {
     PERMISSIONS.VIEW_PRICING,
     PERMISSIONS.VIEW_REPORTS,
     PERMISSIONS.VIEW_INVENTORY,
+    PERMISSIONS.VIEW_INVENTORY_DASHBOARD,
+    PERMISSIONS.VIEW_INVENTORY_HEALTH,
+    PERMISSIONS.VIEW_INVENTORY_IMPORT,
     PERMISSIONS.ASSIGN_INDENT_STOCK,
     PERMISSIONS.VIEW_O2D,
     PERMISSIONS.CREATE_O2D_ORDER,
@@ -210,6 +251,9 @@ export const FALLBACK_ROLE_PERMISSIONS = {
   "Inventory Manager": [
     ...PORTAL_BASICS,
     PERMISSIONS.VIEW_INVENTORY,
+    PERMISSIONS.VIEW_INVENTORY_DASHBOARD,
+    PERMISSIONS.VIEW_INVENTORY_HEALTH,
+    PERMISSIONS.VIEW_INVENTORY_IMPORT,
     PERMISSIONS.VIEW_STOCK_LEDGER,
     PERMISSIONS.MANAGE_INVENTORY_MASTER,
     PERMISSIONS.EXPORT_INVENTORY,
@@ -227,6 +271,9 @@ export const FALLBACK_ROLE_PERMISSIONS = {
     PERMISSIONS.VIEW_O2D,
     PERMISSIONS.WORK_O2D_STAGE,
     PERMISSIONS.VIEW_INVENTORY,
+    PERMISSIONS.VIEW_INVENTORY_DASHBOARD,
+    PERMISSIONS.VIEW_INVENTORY_HEALTH,
+    PERMISSIONS.VIEW_INVENTORY_IMPORT,
     PERMISSIONS.VIEW_STOCK_LEDGER,
     PERMISSIONS.EXPORT_INVENTORY,
     PERMISSIONS.POST_STOCK_IN,
@@ -236,6 +283,8 @@ export const FALLBACK_ROLE_PERMISSIONS = {
   ],
   Management: [
     ...PORTAL_BASICS,
+    // Works the whole Work Queue. MIRRORS backend/config/permissions.js.
+    PERMISSIONS.ADMINISTER_WORK_QUEUE,
     PERMISSIONS.VIEW_WORK_QUEUE_ACTIVITY,
     PERMISSIONS.VIEW_O2D,
     PERMISSIONS.VIEW_O2D_ANALYTICS,
@@ -243,6 +292,9 @@ export const FALLBACK_ROLE_PERMISSIONS = {
     PERMISSIONS.OVERRIDE_O2D,
     PERMISSIONS.EXIT_O2D,
     PERMISSIONS.VIEW_INVENTORY,
+    PERMISSIONS.VIEW_INVENTORY_DASHBOARD,
+    PERMISSIONS.VIEW_INVENTORY_HEALTH,
+    PERMISSIONS.VIEW_INVENTORY_IMPORT,
     PERMISSIONS.VIEW_STOCK_LEDGER,
     PERMISSIONS.EXPORT_INVENTORY,
     PERMISSIONS.APPROVE_ADJUSTMENT,
@@ -259,6 +311,9 @@ export const FALLBACK_ROLE_PERMISSIONS = {
     ...PORTAL_BASICS,
     PERMISSIONS.VIEW_O2D,
     PERMISSIONS.VIEW_INVENTORY,
+    PERMISSIONS.VIEW_INVENTORY_DASHBOARD,
+    PERMISSIONS.VIEW_INVENTORY_HEALTH,
+    PERMISSIONS.VIEW_INVENTORY_IMPORT,
     PERMISSIONS.MANAGE_INVENTORY_MASTER,
     PERMISSIONS.EXPORT_INVENTORY,
     PERMISSIONS.VIEW_STOCK_LEDGER,

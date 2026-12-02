@@ -104,8 +104,15 @@ router.get('/tasks/counts', canView, controller.myTaskCounts);
 router.get('/notifications', canView, controller.listNotifications);
 router.post('/notifications/read', canView, controller.readNotifications);
 
-/** The stage master, read-only. Editing it needs MANAGE_O2D_MASTERS (P5). */
-router.get('/stages', canView, controller.listStageMasters);
+/**
+ * The stage master, read-only. Editing it needs MANAGE_O2D_MASTERS (P5).
+ *
+ * `view_o2d_masters` admits as well as `view_o2d`, because this is the list the
+ * FMS Masters screen reads: its View cell compiles to the first key, so without
+ * this a role granted FMS -> FMS Masters -> View would pass the route guard
+ * into the screen and be refused the only endpoint on it.
+ */
+router.get('/stages', authorize(PERMISSIONS.VIEW_O2D, PERMISSIONS.VIEW_O2D_MASTERS, PERMISSIONS.MANAGE_O2D_MASTERS), controller.listStageMasters);
 
 /**
  * The stage board — live orders per stage, with the late count (§27).

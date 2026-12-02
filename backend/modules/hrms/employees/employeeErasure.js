@@ -210,13 +210,13 @@ async function loginOf(userId) {
  */
 async function isLastSuperAdmin(userId) {
   if (!userId) return false;
-  const login = await User.findById(userId).select('role roles extraGrants status').lean();
+  const login = await User.findById(userId).select('role roles extraGrants status accessMode userGrants userPermissions').lean();
   if (!login || login.status !== 'Active' || !effectiveHrmsRoleKeys(login).includes(R.SUPER_ADMIN)) {
     return false;
   }
 
   const others = User.find({ _id: { $ne: userId }, status: 'Active' })
-    .select('role roles extraGrants')
+    .select('role roles extraGrants accessMode userGrants userPermissions')
     .lean()
     .cursor();
   for await (const other of others) {

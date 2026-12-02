@@ -11,7 +11,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useUserStore } from '../../store/userStore';
 import {
-  isAdmin as checkIsAdmin, isSuperAdmin, hasPermission, PERMISSIONS,
+  canAction, hasPermission, PERMISSIONS,
 } from '../../utils/permissions';
 import { checklistApi } from '../../services/checklist';
 import { useChecklistBadgeStore } from '../../store/checklistBadgeStore';
@@ -54,12 +54,27 @@ import { usePermissions } from '../../hooks/usePermissions';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const ADMIN_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
 const FREQUENCIES = ['once', 'daily', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'yearly'];
 const STATUSES = ['pending', 'overdue', 'completed', 'non-functional'];
 
+/**
+ * Who works the WHOLE queue rather than only their own rows.
+ *
+ * MIRRORS the server's predicate in modules/checklist/checklist.controller.js,
+ * which is the authority: this only decides what the screen offers, and the
+ * server decides what comes back. Both ask the Work Queue Administration View
+ * cell now; it was a hardcoded `['Super Admin', 'Admin', 'Management', 'HR']`
+ * on both sides, so no amount of ticking could add a supervisory role or take
+ * one out, and such a role opened the screen to find only its own rows.
+ *
+ * The same four names still admit while `administer_work_queue` reaches the
+ * stored role rows - see LEGACY_MANAGER_ROLES on the server, and delete both
+ * lists together once `npm run roles:baseline:apply` has run.
+ */
+const LEGACY_MANAGER_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
 const isManager = (user) =>
-  isSuperAdmin(user) || checkIsAdmin(user) || ADMIN_ROLES.includes(user?.role);
+  canAction(user, 'work_queue', 'administration', 'view')
+  || LEGACY_MANAGER_ROLES.includes(user?.role);
 
 // ── KPI Tile Config ──────────────────────────────────────────────────────────
 

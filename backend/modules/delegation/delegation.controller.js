@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import { Delegation, DELEGATION_REASSIGNED_AWAY } from '../../models/Delegation.js';
 import User from '../../models/User.js';
-import { isSuperAdmin, can } from '../../middlewares/rbac.js';
+import { isSuperAdmin, can, hasPermission, PERMISSIONS } from '../../middlewares/rbac.js';
 import { logActivity } from '../activities/activity.controller.js';
 import { completeMirroredTask } from '../o2d/o2dDelegationSync.service.js';
 import { startOfOfficeDay, endOfOfficeDay, officeDayKey } from '../../utils/officeDay.js';
@@ -12,8 +12,19 @@ import { notifyUsers } from '../hrms/inbox/notifier.service.js';
 import { INBOX_TYPES } from '../../shared/constants/inbox.js';
 import { recordAudit } from '../../utils/auditLog.js';
 
-const ADMIN_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
-const isManager = (user) => isSuperAdmin(user) || ADMIN_ROLES.includes(user?.role);
+/**
+ * Who works the WHOLE queue rather than only the rows they assigned.
+ *
+ * Was `['Super Admin', 'Admin', 'Management', 'HR']`, a compiled-in list the
+ * permission matrix could not reach - see the longer note on the same predicate
+ * in modules/checklist/checklist.controller.js, including why this cannot reuse
+ * `manage_work_queue`. The four names still admit while the new key reaches the
+ * stored role rows.
+ */
+const LEGACY_MANAGER_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
+const isManager = (user) =>
+  can(user, 'work_queue', 'administration', 'view')
+  || LEGACY_MANAGER_ROLES.includes(user?.role);
 
 // Office-day boundaries (IST), not the server's own midnight.
 const startOfDay = startOfOfficeDay;

@@ -16,7 +16,7 @@ import {
 } from '../../models/Checklist.js';
 import User from '../../models/User.js';
 import { WorkQueueSeen } from '../../models/WorkQueueSeen.js';
-import { isSuperAdmin, hasPermission, PERMISSIONS } from '../../middlewares/rbac.js';
+import { isSuperAdmin, hasPermission, can, PERMISSIONS } from '../../middlewares/rbac.js';
 import { completeMirroredTask } from '../o2d/o2dDelegationSync.service.js';
 import { roleStageMap } from '../o2d/task.service.js';
 import { startOfOfficeDay, endOfOfficeDay, officeDaySchedule, officeDayKey } from '../../utils/officeDay.js';
@@ -27,10 +27,39 @@ import { recordAudit } from '../../utils/auditLog.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-const ADMIN_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
-
+/**
+ * Who works the WHOLE queue rather than only their own rows.
+ *
+ * -- WAS A HARDCODED ROLE LIST ----------------------------------------------
+ *
+ *     const ADMIN_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
+ *
+ * Four names, compiled in, deciding both the WIDE VIEW (every task rather than
+ * your own) and the MANAGEMENT ACTIONS (reassign, verify, move a date, stop a
+ * routine, delete). Nothing a Super Admin ticked in Roles & Permissions could
+ * change either, so a supervisory role granted Work Queue -> View opened the
+ * screen and saw only the rows it happened to own - usually none.
+ *
+ * It is the Work Queue Administration View cell now (`administer_work_queue`).
+ * Deliberately NOT `manage_work_queue`, which looks like the obvious key and is
+ * the wrong one: that key is part of WORK_QUEUE_DOER, so Billing, Accounts and
+ * Warehouse User all hold it, and using it here would hand every task-doer the
+ * whole queue.
+ *
+ * -- AND THE FOUR NAMES STILL ADMIT ------------------------------------------
+ *
+ * `LEGACY_MANAGER_ROLES` is the same idea as `legacyView` in
+ * config/moduleRegistry.js: the key is new, so no stored role row carries it
+ * yet, and dropping the names on the day this ships would quietly demote every
+ * manager in the business. They admit; they are never granted. Management also
+ * holds the key in its compiled-in baseline, so once
+ * `npm run roles:baseline:apply` has written it to the live rows this list can
+ * be deleted outright.
+ */
+const LEGACY_MANAGER_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
 const isManager = (user) =>
-  isSuperAdmin(user) || ADMIN_ROLES.includes(user?.role);
+  can(user, 'work_queue', 'administration', 'view')
+  || LEGACY_MANAGER_ROLES.includes(user?.role);
 
 /**
  * What this user may do with O2D stage tasks — the same answer O2D's own My

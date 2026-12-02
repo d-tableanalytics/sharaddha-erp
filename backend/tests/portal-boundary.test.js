@@ -20,6 +20,7 @@ import {
   portalsOf,
   servesPortal,
   getSubmodule,
+  keysAdmittingOn,
 } from '../config/moduleRegistry.js';
 import { currentPortal, isCurrentPortal } from '../config/portal.js';
 import { menuFor, resolveUserPermissions } from '../utils/roleResolver.js';
@@ -108,11 +109,22 @@ describe('customer vs internal user management', () => {
     const customers = getSubmodule('administration', 'customers').submodule;
     const users = getSubmodule('administration', 'users').submodule;
 
-    // Sales holds manage_customer_users and must reach Customer Management.
-    assert.ok(customers.actions.create.includes('manage_customer_users'));
-    // ...and must NOT reach Internal User Management, which is the escalation
-    // path: a salesperson who could create staff could create an Admin.
-    assert.ok(!users.actions.create.includes('manage_customer_users'));
+    /*
+     * Sales holds `manage_customer_users` and must reach Customer Management.
+     * It ADMITS rather than being granted now: each of that cell's three writes
+     * has a key of its own, because ticking any of them used to hand out
+     * `manage_users` too. See `legacyCreate` in config/moduleRegistry.js.
+     */
+    assert.ok(keysAdmittingOn(customers, 'create').includes('manage_customer_users'));
+    assert.deepEqual(customers.actions.create, ['create_customer_users']);
+    // ...and it must NOT reach Internal User Management, which is the
+    // escalation path: a salesperson who could create staff could create an
+    // Admin. Asked of the ADMITTING list, so no legacy entry can sneak in.
+    assert.ok(!keysAdmittingOn(users, 'create').includes('manage_customer_users'));
+
+    // Neither screen's View may hand out anything that authorises a write.
+    assert.deepEqual(customers.actions.view, ['view_customer_users']);
+    assert.deepEqual(users.actions.view, ['view_users']);
 
     /*
      * Internal user creation has its OWN key, and it is not a key any
@@ -125,9 +137,9 @@ describe('customer vs internal user management', () => {
      * management admits you here, so that is what it checks.
      */
     assert.deepEqual(users.actions.create, ['create_users']);
-    for (const key of customers.actions.create) {
+    for (const key of keysAdmittingOn(customers, 'create')) {
       assert.ok(
-        !users.actions.create.includes(key),
+        !keysAdmittingOn(users, 'create').includes(key),
         `${key} reaches customer creation and must not also reach staff creation`,
       );
     }

@@ -24,6 +24,7 @@ import {
 } from '../shared/permissions/has-permission.js';
 import { effectiveHrmsRoleKeys, isPortalSuperAdmin } from '../utils/hrmsAccessBridge.js';
 import { isHrmsRoleKey } from '../shared/permissions/constants.js';
+import { isAccountActive, denyAccount } from '../utils/accountStatus.js';
 
 // ---------------------------------------------------------------------------
 // Extension points
@@ -151,6 +152,22 @@ const forbid = (res, message) =>
 export function requireHrmsAccess(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ success: false, message: 'Not authorized to access this route.' });
+  }
+  /*
+   * ACCOUNT STATUS FIRST, HERE TOO.
+   *
+   * HRMS resolves its own actor and its own grants, so it is a second
+   * authorization stack beside rbac.js. `protect` already refused a non-Active
+   * account upstream, but this guard must not DEPEND on that: it is the choke
+   * point for every HRMS route, and the hierarchy has to hold at the place
+   * that grants HRMS access as well as at the place that authenticates.
+   *
+   * Checked before the grant lookup on purpose — an HR administrator who has
+   * been suspended holds every HRMS grant there is, and those grants are
+   * precisely what must stop working.
+   */
+  if (!isAccountActive(req.user)) {
+    return denyAccount(res, req.user.status);
   }
   if (!hasAnyHrmsAccess(req.hrmsActor)) {
     return forbid(res, 'Forbidden. This account has no HRMS access.');

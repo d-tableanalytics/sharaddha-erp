@@ -4,7 +4,7 @@ import Delegation, { DELEGATION_REASSIGNED_AWAY } from '../../models/Delegation.
 import { ChecklistOccurrence, OCCURRENCE_REASSIGNED_AWAY } from '../../models/Checklist.js';
 import ScoreboardGoal from '../../models/ScoreboardGoal.js';
 import Employee from '../../models/hrms/Employee.js';
-import { isSuperAdmin } from '../../middlewares/rbac.js';
+import { can } from '../../middlewares/rbac.js';
 import { endOfOfficeDay } from '../../utils/officeDay.js';
 
 /**
@@ -29,17 +29,35 @@ function toDateStr(d) {
 }
 
 /**
- * Check if the user is authorized to edit Next Goals and MD Adjustments.
- * Allowed: CEO, Managing Director (MD), Admins, Super Admins, Management.
+ * May this user edit Next Goals and MD Adjustments?
+ *
+ * -- THE MATRIX CELL DECIDES -----------------------------------------------
+ *
+ * This used to be a list of role NAMES compared case-insensitively:
+ *
+ *     ['ADMIN', 'SUPERADMIN', 'SUPER ADMIN', 'MANAGEMENT']
+ *
+ * so Work Queue -> Executive Scoreboard -> Edit was a checkbox that did
+ * nothing. Ticking it for a role left the goals read-only; unticking it for
+ * Management left them editable. The cell and the enforcement disagreed, which
+ * means one of them was decoration.
+ *
+ * It asks the cell now (`work_queue.scoreboard.edit` -> `manage_work_queue`).
+ * Management, Admin and Super Admin all hold that key, so nobody who can edit
+ * the scoreboard today stops being able to, and a role a Super Admin invents
+ * gets the authority by having the box ticked rather than by being renamed.
+ *
+ * -- AND THE DESIGNATION STILL ADMITS --------------------------------------
+ *
+ * The CEO / Managing Director check below is kept exactly as it was. It is not
+ * a role grant - it is a fact about the person, read from the HRMS employee
+ * master - and the MD adjustments are theirs by definition. Dropping it would
+ * take the screen from the one person it is named after, on an account whose
+ * ERP role might be anything.
  */
 async function canUserEditScoreboard(user) {
   if (!user) return false;
-  if (isSuperAdmin(user)) return true;
-
-  const role = String(user.role || '').toUpperCase();
-  if (['ADMIN', 'SUPERADMIN', 'SUPER ADMIN', 'MANAGEMENT'].includes(role)) {
-    return true;
-  }
+  if (can(user, 'work_queue', 'scoreboard', 'edit')) return true;
 
   // Check designation on user or employee record
   const designationRegex = /\b(ceo|managing director|md)\b/i;

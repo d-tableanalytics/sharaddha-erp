@@ -1,4 +1,10 @@
 import User from '../../models/User.js';
+import {
+  isAccountActive,
+  denyAccount,
+  denialForMissingUser,
+  revokeAllSessions,
+} from '../../utils/accountStatus.js';
 import ArchivedUser from '../../models/ArchivedUser.js';
 import {
   hashPassword,
@@ -36,6 +42,7 @@ import { listBrands } from '../../utils/brandRegistry.js';
 import { hasPermission, PERMISSIONS } from '../../middlewares/rbac.js';
 // Keeps the HRMS employee record in step with a self-service profile edit.
 import { syncUserSafely } from '../hrms/employees/employeeSync.service.js';
+import { effectiveHrmsRoleKeys } from '../../utils/hrmsAccessBridge.js';
 
 const MANAGES_ACCOUNTS = [
   PERMISSIONS.MANAGE_USERS, PERMISSIONS.MANAGE_CUSTOMER_USERS,
@@ -273,7 +280,33 @@ export const refresh = async (req, res, next) => {
     const user = await User.findById(payload.id).select('+refreshTokenHash +refreshSessions');
     if (!user) {
       res.clearCookie(REFRESH_COOKIE_NAME, clearRefreshCookieOptions());
-      return res.status(401).json({ success: false, message: 'Session revoked.' });
+      /*
+       * A suspended account is ARCHIVED, so it arrives here as "no such user".
+       * Say which it was, so the client can show the suspension message rather
+       * than a bare "session revoked" the person cannot act on.
+       */
+      const { code, message } = await denialForMissingUser(ArchivedUser, payload.id);
+      return res.status(401).json({ success: false, code, message });
+    }
+
+    /*
+     * ──  ACCOUNT STATUS, BEFORE THE TOKEN IS HONOURED  ──────────────────────
+     *
+     * THE HOLE THIS CLOSES. Every other entry point checked status; this one
+     * did not. `protect` re-reads the user on each request, so a deactivated
+     * account could not actually DO anything — but it could still come here
+     * every few minutes, present its cookie, and be handed a fresh access
+     * token, rotating its refresh token as it went. The session never died;
+     * it just bounced off the next request.
+     *
+     * Status is therefore read from the DATABASE here and settled before the
+     * token is even compared. On failure the sessions are cleared and the
+     * cookie is expired, so the refresh loop ends rather than repeating.
+     */
+    if (!isAccountActive(user)) {
+      await revokeAllSessions(User, user._id);
+      res.clearCookie(REFRESH_COOKIE_NAME, clearRefreshCookieOptions());
+      return denyAccount(res, user.status);
     }
 
     const presentedHash = hashRefreshToken(presented);
@@ -488,7 +521,7 @@ export const accessVersionOf = (user) => createHash('sha1')
 /** GET /auth/access-version - the fingerprint alone, for cheap polling. */
 export const getAccessVersion = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user.id || req.user._id).select('role status extraGrants').lean();
+    const user = await User.findById(req.user.id || req.user._id).select('role status extraGrants accessMode userGrants userPermissions').lean();
     if (!user) return res.status(401).json({ success: false, message: 'User not found' });
     res.set('Cache-Control', 'no-store');
     res.status(200).json({ success: true, data: { accessVersion: accessVersionOf(user) } });
@@ -530,10 +563,12 @@ export const getMe = async (req, res, next) => {
          * guaranteed to 403, whether to fetch the actor at all. Derived from
          * `roles[]` by the same predicate the server uses, so it cannot drift.
          */
-        hrms: {
-          roleKeys: (user.roles ?? []).filter(isHrmsRoleKey),
-          hasAccess: (user.roles ?? []).some(isHrmsRoleKey),
-        },
+        hrms: (() => {
+          // A per-user account's HRMS access is its ticks (effectiveHrmsRoleKeys),
+          // the same answer the HRMS guard gives; others are unchanged.
+          const keys = (user.accessMode === 'user' ? effectiveHrmsRoleKeys(user) : (user.roles ?? [])).filter(isHrmsRoleKey);
+          return { roleKeys: keys, hasAccess: keys.length > 0 };
+        })(),
       },
     });
   } catch (error) {

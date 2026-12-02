@@ -53,7 +53,18 @@ router.get('/my-access', getMyAccess);
  * reports what the caller may do, which is how any sidebar gets drawn.
  */
 router.use(requirePortalModule('administration', 'roles'));
-router.use(authorize(PERMISSIONS.MANAGE_ROLES));
+/*
+ * VIEW_ROLES is what the Roles & Permissions View cell compiles to now;
+ * MANAGE_ROLES stays so every role that reaches these screens today still does.
+ * The writes below are cell-guarded regardless.
+ */
+router.use(authorize(
+  PERMISSIONS.VIEW_ROLES,
+  PERMISSIONS.MANAGE_ROLES,
+  PERMISSIONS.CREATE_ROLES,
+  PERMISSIONS.EDIT_ROLES,
+  PERMISSIONS.DELETE_ROLES,
+));
 
 /*
  * `manage_roles` opened the screen AND authorised every write on it, because

@@ -58,8 +58,35 @@ api.interceptors.request.use(
  */
 let refreshPromise = null;
 
-const clearSessionAndRedirect = () => {
+/**
+ * Where the reason for a forced sign-out is left for the login screen.
+ *
+ * sessionStorage, not a query string: the reason concerns the account and has
+ * no business being pasteable or bookmarkable, and it must not survive into a
+ * new tab opened later.
+ */
+export const ACCOUNT_NOTICE_KEY = 'accountNotice';
+
+/**
+ * Codes the server sends when ACCOUNT STATUS is what refused the request.
+ * Matched on the code rather than the prose so the wording can change without
+ * breaking this path (backend/utils/accountStatus.js).
+ */
+export const ACCOUNT_DENIAL_CODES = ['ACCOUNT_SUSPENDED', 'ACCOUNT_INACTIVE', 'ACCOUNT_UNAVAILABLE'];
+
+/** The account-status denial carried by an error, or null if it is not one. */
+export const accountDenialOf = (error) => {
+  const body = error?.response?.data;
+  if (!body?.code || !ACCOUNT_DENIAL_CODES.includes(body.code)) return null;
+  return { code: body.code, message: body.message || 'Your account is not active.' };
+};
+
+const clearSessionAndRedirect = (notice) => {
   localStorage.removeItem('token');
+  if (notice) {
+    // Best-effort: a blocked sessionStorage must not prevent the sign-out.
+    try { sessionStorage.setItem(ACCOUNT_NOTICE_KEY, notice); } catch { /* ignore */ }
+  }
   if (!window.location.pathname.startsWith('/login')) {
     window.location.href = '/login';
   }
@@ -120,6 +147,21 @@ api.interceptors.response.use(
   async (error) => {
     const original = error.config;
     const status = error.response?.status;
+
+    /*
+     * ── THE ACCOUNT ITSELF WAS REFUSED ──────────────────────────────────────
+     *
+     * Handled before the refresh branch, and deliberately NOT refreshable: a
+     * suspended or deactivated account 401s on every call, including the
+     * refresh, so the generic path would spend two extra round trips before
+     * signing out and would land the person on a bare login screen with no
+     * idea why they were thrown out mid-task.
+     */
+    const denial = status === 401 ? accountDenialOf(error) : null;
+    if (denial) {
+      clearSessionAndRedirect(denial.message);
+      return Promise.reject(error);
+    }
 
     const isRefreshable =
       status === 401 &&

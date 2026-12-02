@@ -10,6 +10,7 @@
     "test": "node --test --test-reporter=spec \"tests/**/*.test.js\"",
     "test:watch": "node --test --watch \"tests/**/*.test.js\"",
     "verify:rbac": "node scripts/verify-rbac.js",
+    "verify:view-only": "node scripts/verify-view-only.js",
     "verify:guards": "node scripts/verify-route-guards.js",
     "seed:role-baselines": "node scripts/seed-role-baselines.js",
     "verify:contract": "node scripts/verify-shared-contract.js",
