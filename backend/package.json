@@ -13,6 +13,7 @@
     "verify:view-only": "node scripts/verify-view-only.js",
     "verify:guards": "node scripts/verify-route-guards.js",
     "seed:role-baselines": "node scripts/seed-role-baselines.js",
+    "roles:revoke-assignment": "node scripts/revoke-task-assignment.js",
     "verify:contract": "node scripts/verify-shared-contract.js",
     "verify:passwords": "node scripts/hrms/verify-password-hashing.js",
     "verify:sensitive": "node scripts/hrms/verify-no-plaintext-sensitive.js",

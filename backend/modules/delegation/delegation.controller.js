@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { Delegation, DELEGATION_REASSIGNED_AWAY } from '../../models/Delegation.js';
 import User from '../../models/User.js';
 import { isSuperAdmin, can, hasPermission, PERMISSIONS } from '../../middlewares/rbac.js';
+import { listEmployeeAccounts } from '../../utils/employeeDirectory.js';
 import { logActivity } from '../activities/activity.controller.js';
 import { completeMirroredTask } from '../o2d/o2dDelegationSync.service.js';
 import { startOfOfficeDay, endOfOfficeDay, officeDayKey } from '../../utils/officeDay.js';
@@ -25,6 +26,34 @@ const LEGACY_MANAGER_ROLES = ['Super Admin', 'Admin', 'Management', 'HR'];
 const isManager = (user) =>
   can(user, 'work_queue', 'administration', 'view')
   || LEGACY_MANAGER_ROLES.includes(user?.role);
+
+/**
+ * THE PC — may work a task that is assigned to somebody else.
+ *
+ * See the matching note in modules/checklist/checklist.controller.js. It
+ * widens WHOSE task, never WHAT may be done to it: in `relationTo` below it
+ * makes the PC a DOER of every task, and deliberately not an OWNER. So a PC
+ * may move the work along, attach evidence, submit for verification and
+ * complete — and may not rewrite the title, move the deadline, turn
+ * verification off, or sign off a task that needs verifying. Those are the
+ * assigner's, and handing them over would make "act on behalf" a way of
+ * approving your own work.
+ */
+const canActOnBehalf = (user) => can(user, 'work_queue', 'on_behalf', 'edit');
+
+/** May this user decide WHO does a task? The Task Assignment cell. */
+const canAssignWork = (user) => can(user, 'work_queue', 'assignment', 'edit');
+
+/**
+ * Who sees rows that are not their own.
+ *
+ * A PC cannot act for somebody whose task they cannot find. This widens the
+ * LIST only — `relationTo` still decides what may be done to any one row, the
+ * trash bin keeps its own narrower scope (`isManager`), and the bulk endpoints
+ * keep theirs (`ownedBy`), because reading the queue and rewriting it in bulk
+ * are not the same trust.
+ */
+const seesWholeQueue = (user) => isManager(user) || canActOnBehalf(user);
 
 // Office-day boundaries (IST), not the server's own midnight.
 const startOfDay = startOfOfficeDay;
@@ -53,18 +82,58 @@ const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 function relationTo(task, user) {
   const manager = isManager(user);
   const assigner = sameId(task.assignerId, user._id);
-  const doer = sameId(task.doerId, user._id);
+  const isDoer = sameId(task.doerId, user._id);
   const inLoop = (task.inLoop ?? []).some((p) => sameId(p?.userId, user._id));
   // A backup in a buddy chain may read the task they may be handed tomorrow.
   // Only the doer of the day may work it.
   const buddy = task.assignmentType === 'buddy' && (task.buddyChain ?? []).some((m) => sameId(m?.userId, user._id));
-  return { owner: manager || assigner, assigner, doer, sees: manager || assigner || doer || inLoop || buddy };
+  /**
+   * The PC stands where the doer stands — on every task, not just their own.
+   *
+   * `onBehalf` is kept as its own flag rather than folded into `doer` so the
+   * handlers can tell the two apart where it matters: the activity log and the
+   * audit entry record that this was somebody acting FOR the assignee, and
+   * `task.doerId` is never touched, so the task stays the assignee's.
+   */
+  const onBehalf = !isDoer && canActOnBehalf(user);
+  const doer = isDoer || onBehalf;
+  /**
+   * Holding the Task Assignment cell means deciding WHO does a task — on any
+   * task, not only ones you set yourself. That is what makes the PC the
+   * business's scheduler rather than just another assigner.
+   *
+   * It is kept apart from `owner`: naming a doer is not the same as owning the
+   * task's terms, so this admits the manual-override route and nothing else
+   * (see NEEDS.assignment). A PC still cannot move a deadline or verify work.
+   */
+  const assigns = canAssignWork(user);
+  return {
+    owner: manager || assigner,
+    assigner,
+    doer,
+    /**
+     * `isDoer` is the LITERAL identity test; `doer` is the widened one.
+     *
+     * They are both needed and they answer different questions. "May you move
+     * this work along" is `doer` — the PC may, on anybody's task. "Would
+     * signing this off be signing off your OWN work" is `isDoer`, and only the
+     * person the task is actually on can answer yes to that. Collapsing the
+     * two would have told every Super Admin they could not verify a task,
+     * because the wildcard satisfies the on-behalf cell as well.
+     */
+    isDoer,
+    onBehalf,
+    assigns,
+    sees: manager || assigner || doer || inLoop || buddy || assigns,
+  };
 }
 
 const NEEDS = {
   sees: (rel) => rel.sees,
   participant: (rel) => rel.owner || rel.doer,
   owner: (rel) => rel.owner,
+  /** Choosing the doer: an owner, or whoever holds the Task Assignment cell. */
+  assignment: (rel) => rel.owner || rel.assigns,
 };
 
 /**
@@ -87,7 +156,9 @@ async function loadTaskFor(req, res, need = 'sees', { includeDeleted = false, le
       success: false,
       message: need === 'owner'
         ? 'Only the person who assigned this task (or a manager) can do that.'
-        : 'Only the assigner or the doer of this task can do that.',
+        : need === 'assignment'
+          ? 'Only the PC (or the person who assigned this task) can change who does it.'
+          : 'Only the assigner or the doer of this task can do that.',
     });
     return null;
   }
@@ -177,7 +248,7 @@ export async function getDelegations(req, res, next) {
 
     // In-Loop perspective vs My Work perspective (doer or in loop) vs Delegator perspective (assigner)
     if (req.query.scope === 'inLoop' || req.query.inLoop === 'true') {
-      const targetUserId = (isManager(req.user) && (req.query.inLoopUserId || req.query.viewingId))
+      const targetUserId = (seesWholeQueue(req.user) && (req.query.inLoopUserId || req.query.viewingId))
         ? (req.query.inLoopUserId || req.query.viewingId)
         : currentUserId;
       conditions.push({
@@ -210,7 +281,7 @@ export async function getDelegations(req, res, next) {
        */
       conditions.push({ status: { $ne: DELEGATION_REASSIGNED_AWAY } });
     } else if (req.query.scope === 'allTasks' || req.query.scope === 'all') {
-      if (!isManager(req.user)) {
+      if (!seesWholeQueue(req.user)) {
         conditions.push({
           $or: [
             { assignerId: currentUserId },
@@ -221,10 +292,10 @@ export async function getDelegations(req, res, next) {
         });
       }
     } else if (req.query.viewAll === 'true') {
-      if (!isManager(req.user)) {
+      if (!seesWholeQueue(req.user)) {
         filter.assignerId = currentUserId;
       }
-    } else if (!req.query.viewAll || !isManager(req.user)) {
+    } else if (!req.query.viewAll || !seesWholeQueue(req.user)) {
       filter.assignerId = currentUserId;
     }
 
@@ -398,18 +469,41 @@ export async function createDelegation(req, res, next) {
       }
     }
     const primary = chain[0] ?? null;
-    const resolvedDoerId = primary ? primary.userId : doerId;
 
-    if (!taskTitle || !resolvedDoerId || !dueDate) {
+    if (!taskTitle || !(primary ? primary.userId : doerId) || !dueDate) {
       return res.status(400).json({
         success: false,
         message: 'Task title, doer assignee, and due date are required.',
       });
     }
 
+    /**
+     * THE SINGLE-ASSIGNEE DOER IS VALIDATED LIKE A CHAIN MEMBER.
+     *
+     * It used to be taken from the body and written straight onto the row: a
+     * `doerId` naming a CUSTOMER account, a suspended login or an employee who
+     * had left was accepted without a word, and the task then sat on a queue
+     * nobody works. `resolveActiveAssignee` is the bar every buddy chain
+     * member already had to clear, so both ways of naming a doer now answer to
+     * one rule.
+     */
+    let resolvedDoerId = primary?.userId ?? null;
+    let resolvedName = primary?.name ?? '';
+    if (!primary) {
+      try {
+        const target = await resolveActiveAssignee(doerId);
+        resolvedDoerId = target.userId;
+        resolvedName = target.name;
+      } catch (err) {
+        if (err instanceof BuddyChainError) return chainErrorResponse(res, err);
+        throw err;
+      }
+    }
+
     // Lookup doer details if not provided
-    let finalDoerFirstName = primary ? splitName(primary.name).first : doerFirstName;
-    let finalDoerLastName = primary ? splitName(primary.name).last : doerLastName;
+    const resolvedParts = splitName(resolvedName);
+    let finalDoerFirstName = primary ? resolvedParts.first : (doerFirstName || resolvedParts.first);
+    let finalDoerLastName = primary ? resolvedParts.last : (doerLastName || resolvedParts.last);
     let finalHierarchy = primary ? null : assigneeHierarchy;
 
     if (!finalDoerFirstName || !finalHierarchy) {
@@ -486,6 +580,7 @@ export async function updateDelegation(req, res, next) {
 
     const updates = req.body ?? {};
     const isMirrored = task.sourceType === 'o2d_stage';
+    let statusMovedTo = null;
 
     if (updates.evidenceUrl !== undefined && !isSafeEvidenceUrl(updates.evidenceUrl)) {
       return res.status(400).json({ success: false, message: 'Evidence must be a web link (http:// or https://).' });
@@ -569,6 +664,7 @@ export async function updateDelegation(req, res, next) {
       }
 
       applyStatus(task, next, req.user);
+      statusMovedTo = next;
     }
 
     /**
@@ -611,6 +707,40 @@ export async function updateDelegation(req, res, next) {
     }
 
     await task.save();
+
+    /**
+     * WHO ACTUALLY DID THIS, WHEN IT WAS NOT THE ASSIGNEE.
+     *
+     * The task keeps its doer — `task.doerId` is never written here — so the
+     * row alone cannot say that a PC moved it. Without this, a task would read
+     * as having been completed by the person who was out that day.
+     *
+     * Logged against the ASSIGNEE's `userId`, because it is their task and
+     * their queue the entry belongs in, with the PC named in the text and in
+     * the audit meta. Best-effort, like every other trail here: a log that
+     * cannot be written must not undo work that already happened.
+     */
+    if (rel.onBehalf && statusMovedTo) {
+      const actorName = req.user.user || req.user.email || 'A coordinator';
+      const assigneeName = [task.doerFirstName, task.doerLastName].filter(Boolean).join(' ') || 'the assignee';
+      logActivity({
+        type: 'general',
+        title: task.taskTitle,
+        description: `${actorName} set this to "${statusMovedTo}" on behalf of ${assigneeName}.`,
+        userId: task.doerId,
+        relatedId: task._id,
+        metadata: { onBehalf: true, byUserId: String(req.user._id), status: statusMovedTo },
+      });
+      await recordAudit(req.user, 'Work Queue: Acted On Behalf',
+        `${task.taskTitle}: ${actorName} set "${statusMovedTo}" for ${assigneeName}`, req, {
+          meta: {
+            taskId: String(task._id),
+            doerId: String(task.doerId ?? ''),
+            status: statusMovedTo,
+            onBehalf: true,
+          },
+        });
+    }
 
     // A new chain starts from its top today, unless a manager has pinned the doer.
     if (chainChanged && task.assignmentType === 'buddy' && task.assignmentSource !== 'manual') {
@@ -686,7 +816,9 @@ async function applyChainEdit(task, updates, actor) {
  */
 export async function overrideAssignee(req, res, next) {
   try {
-    const loaded = await loadTaskFor(req, res, 'owner');
+    // 'assignment', not 'owner': re-pointing a task is the PC's job now, and
+    // the PC did not set the task. The route already demands the cell.
+    const loaded = await loadTaskFor(req, res, 'assignment');
     if (!loaded) return;
     const { task } = loaded;
 
@@ -799,7 +931,9 @@ export async function verifyAndComplete(req, res, next) {
       return res.status(403).json({ success: false, message: 'Only the person who assigned this task (or a manager) can verify it.' });
     }
     // Nobody signs off their own work — unless they also set it themselves.
-    if (rel.doer && !rel.assigner && task.verificationRequired) {
+    // `isDoer`, not `doer`: acting on somebody's behalf is not being them, and
+    // a PC never reaches here anyway (they are not an owner).
+    if (rel.isDoer && !rel.assigner && task.verificationRequired) {
       return res.status(403).json({ success: false, message: 'You cannot verify a task assigned to you.' });
     }
     if (task.status === 'Completed') {
@@ -1064,13 +1198,13 @@ export async function getCategories(req, res, next) {
  */
 export async function getUsers(req, res, next) {
   try {
-    const users = await User.find({
-      status: 'Active',
-      role: { $nin: ['Customer', 'MSIL', 'customer', 'msil'] },
-    })
-      .select('user email role')
-      .sort({ user: 1 })
-      .lean();
+    /**
+     * The literal blacklist this replaces — `$nin: ['Customer', 'MSIL', ...]`
+     * — missed every portal-only role a Super Admin invents, and 'MSIL' is a
+     * customer CATEGORY rather than a role, so that half never matched
+     * anything. See utils/employeeDirectory.js.
+     */
+    const users = await listEmployeeAccounts();
 
     res.json({ success: true, data: users });
   } catch (err) {

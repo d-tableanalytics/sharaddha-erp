@@ -74,6 +74,16 @@ export function OrderDrawer({ orderId, onClose, onChanged }) {
   const canHold = hasPermission(user, PERMISSIONS.HOLD_O2D);
   const canExit = hasPermission(user, PERMISSIONS.EXIT_O2D);
   const canOverride = hasPermission(user, PERMISSIONS.OVERRIDE_O2D);
+  /**
+   * Changing the order's salesperson answers to the same key as creating one —
+   * `PATCH /o2d/orders/:id` is guarded by `create_o2d_order`, so the control
+   * and the endpoint agree. Nothing else about the header is editable from
+   * this screen, and this does not make it so.
+   */
+  const canSetSalesPerson = hasPermission(user, PERMISSIONS.CREATE_O2D_ORDER);
+  const [editingSalesPerson, setEditingSalesPerson] = useState(false);
+  const [salesPeople, setSalesPeople] = useState([]);
+  const [savingSalesPerson, setSavingSalesPerson] = useState(false);
 
   const load = useCallback(async () => {
     if (!orderId) return;
@@ -96,6 +106,39 @@ export function OrderDrawer({ orderId, onClose, onChanged }) {
       setLoading(false);
     }
   }, [orderId]);
+
+  /**
+   * Who may be named, loaded only when somebody opens the editor.
+   *
+   * The drawer is opened constantly and this list is wanted almost never, so
+   * fetching it on mount would be a request per order view for a control most
+   * people never touch.
+   */
+  const openSalesPersonEditor = async () => {
+    setEditingSalesPerson(true);
+    if (salesPeople.length === 0) {
+      try {
+        setSalesPeople((await o2dApi.salesPeople()) ?? []);
+      } catch {
+        setSalesPeople([]);
+      }
+    }
+  };
+
+  const saveSalesPerson = async (nextId) => {
+    setSavingSalesPerson(true);
+    try {
+      await o2dApi.update(orderId, { salesPerson: nextId || null });
+      toast.success("Salesperson updated.");
+      setEditingSalesPerson(false);
+      await load();
+      onChanged?.();
+    } catch (err) {
+      toast.error(err instanceof O2dApiError ? err.message : "Could not update the salesperson.");
+    } finally {
+      setSavingSalesPerson(false);
+    }
+  };
 
   useEffect(() => {
     load();
@@ -307,6 +350,49 @@ export function OrderDrawer({ orderId, onClose, onChanged }) {
                   // Shown as the attributed exception it is, not as a blank.
                   <span className="text-amber-700" title={order.promiseDateOverrideReason ?? ""}>
                     None — overridden
+                  </span>
+                )}
+              </Field>
+              {/*
+                §5 — who owns this order on the sales side.
+
+                Reads the POPULATED ref first and falls back to the name stored
+                on the row, so it is right both for orders created since the
+                field was added and for the ones the server stamped with their
+                creator. An order from before either is simply blank; it is not
+                back-filled with a guess.
+              */}
+              <Field label="Salesperson">
+                {editingSalesPerson ? (
+                  <select
+                    autoFocus
+                    aria-label="Salesperson"
+                    disabled={savingSalesPerson}
+                    defaultValue={order.salesPerson?._id ?? ""}
+                    className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+                    onChange={(e) => saveSalesPerson(e.target.value)}
+                    onBlur={() => setEditingSalesPerson(false)}
+                  >
+                    <option value="">— none —</option>
+                    {salesPeople.map((u) => (
+                      <option key={u._id} value={u._id}>{u.user || u.email}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="inline-flex items-center gap-2">
+                    {order.salesPerson?.user
+                      || order.salesPerson?.email
+                      || order.salesPersonName
+                      || <span className="text-slate-400">—</span>}
+                    {canSetSalesPerson && (
+                      <button
+                        type="button"
+                        className="text-xs font-medium text-primary-700 underline"
+                        onClick={openSalesPersonEditor}
+                      >
+                        Change
+                      </button>
+                    )}
                   </span>
                 )}
               </Field>

@@ -48,6 +48,10 @@ const iso = (d) => (d ? new Date(d).toISOString() : '');
 const ORDER_COLUMNS = [
   { key: 'poNumber', label: 'PO Number' },
   { key: 'customerName', label: 'Customer' },
+  // The order's salesperson, from the denormalised name on the row. Blank for
+  // orders created before the field was on the intake form — reported as blank
+  // rather than back-filled with a guess.
+  { key: 'salesPersonName', label: 'Salesperson' },
   { key: 'poDate', label: 'PO Date' },
   { key: 'promiseDate', label: 'Promise Date' },
   { key: 'status', label: 'Status' },
@@ -95,6 +99,7 @@ async function orderRows({ from = null, to = null, status = null } = {}) {
     rows: rows.slice(0, MAX_ROWS).map((o) => ({
       poNumber: o.poNumber,
       customerName: o.customerName,
+      salesPersonName: o.salesPersonName ?? '',
       poDate: iso(o.poDate),
       promiseDate: iso(o.promiseDate),
       status: o.status,

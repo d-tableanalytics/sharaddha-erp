@@ -145,3 +145,53 @@ describe("BuddyBadge", () => {
     expect(container.innerHTML).toBe("");
   });
 });
+
+/**
+ * The customer leak, from the browser's side.
+ *
+ * The real fix is on the server — `GET /checklist/users` returned every active
+ * account, customers included, and the chain resolver now refuses a customer
+ * id whatever reaches it. This covers the second line: the shared filter the
+ * Delegation and Checklist screens both run their list through before it ever
+ * becomes a dropdown.
+ */
+describe("employeeAccountsOnly", () => {
+  const mixed = [
+    { _id: "u1", user: "Rahul Sharma", role: "Billing" },
+    { _id: "c1", user: "Acme Traders", role: "Customer" },
+    { _id: "c2", user: "Maruti Suzuki", role: "MSIL" },
+    { _id: "c3", user: "Legacy Buyer", role: "Billing", customerCategory: "MSIL" },
+    { _id: "u2", user: "Priya Singh", role: "Sales" },
+    { _id: "x1", user: "Suspended Sam", role: "Billing", status: "Suspended" },
+    { _id: "x2", user: "No Role At All", role: "" },
+  ];
+
+  test("keeps staff and drops every flavour of customer account", async () => {
+    const { employeeAccountsOnly } = await import("../../utils/employeeAccounts");
+    const kept = employeeAccountsOnly(mixed).map((u) => u._id);
+
+    expect(kept).toEqual(["u1", "u2"]);
+  });
+
+  test("a filtered list cannot offer a customer as a buddy", async () => {
+    const { employeeAccountsOnly } = await import("../../utils/employeeAccounts");
+    render(
+      <BuddyChainEditor
+        users={employeeAccountsOnly(mixed)}
+        chain={["", ""]}
+        onChange={() => {}}
+      />,
+    );
+
+    expect(screen.queryByRole("option", { name: /Acme Traders/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /Maruti Suzuki/ })).toBeNull();
+    expect(screen.getAllByRole("option", { name: /Rahul Sharma/ }).length).toBeGreaterThan(0);
+  });
+
+  test("an empty or missing list is not an error", async () => {
+    const { employeeAccountsOnly } = await import("../../utils/employeeAccounts");
+    expect(employeeAccountsOnly([])).toEqual([]);
+    expect(employeeAccountsOnly(undefined)).toEqual([]);
+    expect(employeeAccountsOnly([null])).toEqual([]);
+  });
+});

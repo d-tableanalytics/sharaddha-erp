@@ -57,7 +57,12 @@ export function DelegationPage() {
    * server puts both behind `manage_work_queue`.
    */
   const { can } = usePermissions();
-  const canCreate = can('work_queue', 'tasks', 'create');
+  /**
+   * Creating a delegated task also NAMES ITS DOER, so the server requires both
+   * cells (see the POST route). Offering the button on `tasks.create` alone
+   * gave the Billing team an "Assign Task" button that 403s on submit.
+   */
+  const canCreate = can('work_queue', 'tasks', 'create') && can('work_queue', 'assignment', 'edit');
   const canVerify = can('work_queue', 'completion', 'edit');
   const canBulkEdit = can('work_queue', 'administration', 'approve');
   const canBulkDelete = can('work_queue', 'administration', 'delete');

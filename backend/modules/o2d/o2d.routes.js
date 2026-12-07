@@ -142,6 +142,9 @@ router.get('/bookings', canCreate, validate({ query: listBookingsQuery }), contr
 router.get('/bookings/:bookingId', canCreate, controller.getBooking);
 
 router.get('/orders/check-duplicate', canCreate, controller.checkDuplicate);
+// The Create Order form's Salesperson picker. `canCreate` because that is who
+// sees the form; it returns names and nothing else.
+router.get('/salespeople', canCreate, controller.listSalesPeople);
 
 router.get('/orders', canView, validate({ query: listO2dOrdersQuery }), controller.listOrders);
 router.post('/orders', canCreate, validate({ body: createO2dOrderSchema }), controller.createOrder);

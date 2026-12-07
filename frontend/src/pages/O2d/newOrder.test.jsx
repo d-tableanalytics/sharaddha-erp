@@ -56,6 +56,11 @@ const BOOKING = {
   o2dOrder: null,
 };
 
+const SALES_PEOPLE = [
+  { _id: "s1", user: "Rahul Sharma", email: "rahul@shraddha.com", role: "Sales" },
+  { _id: "s2", user: "Priya Singh", email: "priya@shraddha.com", role: "Sales" },
+];
+
 /** Every request the page makes, captured so the submitted body can be read. */
 let sent;
 
@@ -63,6 +68,9 @@ function installTransport(overrides = {}) {
   sent = [];
   const routes = {
     "GET /o2d/bookings": bookingPage([BOOKING]),
+    // Employee accounts only — the server filters, so the fixture has no
+    // customer in it to filter out. See backend utils/employeeDirectory.js.
+    "GET /o2d/salespeople": envelope(SALES_PEOPLE),
     "POST /o2d/orders": envelope({ order: { _id: "o9", poNumber: "PO-4471" } }),
     ...overrides,
   };
@@ -208,5 +216,91 @@ describe("intake without a booking", () => {
     await user.click(screen.getByRole("button", { name: /create order/i }));
 
     await waitFor(() => expect(submitted()).toBeTruthy());
+  });
+});
+
+// ---------------------------------------------------------------------------
+// §5 — the salesperson
+// ---------------------------------------------------------------------------
+
+/**
+ * OPTIONAL, AND BLANK MEANS "ME".
+ *
+ * The confirmed rule: the server has always stamped whoever keyed the order in
+ * as its `salesPerson`, so making the field mandatory would change the meaning
+ * of every order created by the existing flow and break booking-driven intake.
+ * These tests pin the three answers the field can give — untouched, chosen,
+ * and a list that failed to load — because only the first one is the one
+ * everybody will actually exercise.
+ */
+describe("the salesperson field", () => {
+  test("offers the employees the server returned", async () => {
+    at();
+    const select = await screen.findByLabelText("Salesperson");
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /Rahul Sharma/ })).toBeTruthy(),
+    );
+    expect(screen.getByRole("option", { name: /Priya Singh/ })).toBeTruthy();
+    // Blank is a first-class choice, not an empty placeholder.
+    expect(select.value).toBe("");
+  });
+
+  test("narrows the list as you search, without losing the blank option", async () => {
+    const user = userEvent.setup();
+    at();
+    await screen.findByLabelText("Salesperson");
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /Rahul Sharma/ })).toBeTruthy(),
+    );
+
+    await user.type(screen.getByLabelText("Search salespeople"), "priya");
+
+    await waitFor(() =>
+      expect(screen.queryByRole("option", { name: /Rahul Sharma/ })).toBeNull(),
+    );
+    expect(screen.getByRole("option", { name: /Priya Singh/ })).toBeTruthy();
+  });
+
+  test("sends the chosen salesperson with the order", async () => {
+    const user = userEvent.setup();
+    at();
+    await screen.findByLabelText("Salesperson");
+    await waitFor(() =>
+      expect(screen.getByRole("option", { name: /Priya Singh/ })).toBeTruthy(),
+    );
+
+    await fillRequired(user);
+    await user.type(screen.getByLabelText("Customer"), "ABC Industries");
+    await user.selectOptions(screen.getByLabelText("Salesperson"), "s2");
+    await user.click(screen.getByRole("button", { name: /create order/i }));
+
+    await waitFor(() => expect(submitted()).toBeTruthy());
+    expect(submitted().data.salesPerson).toBe("s2");
+  });
+
+  test("leaving it blank sends null, so the server applies its own default", async () => {
+    const user = userEvent.setup();
+    at();
+    await screen.findByLabelText("Salesperson");
+
+    await fillRequired(user);
+    await user.type(screen.getByLabelText("Customer"), "ABC Industries");
+    await user.click(screen.getByRole("button", { name: /create order/i }));
+
+    await waitFor(() => expect(submitted()).toBeTruthy());
+    expect(submitted().data.salesPerson).toBeNull();
+  });
+
+  test("a failed lookup leaves the form usable rather than blocking intake", async () => {
+    const user = userEvent.setup();
+    installTransport({ "GET /o2d/salespeople": Promise.reject(new Error("down")) });
+    at();
+
+    await fillRequired(user);
+    await user.type(screen.getByLabelText("Customer"), "ABC Industries");
+    await user.click(screen.getByRole("button", { name: /create order/i }));
+
+    await waitFor(() => expect(submitted()).toBeTruthy());
+    expect(submitted().data.salesPerson).toBeNull();
   });
 });

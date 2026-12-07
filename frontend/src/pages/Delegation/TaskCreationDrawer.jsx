@@ -3,6 +3,7 @@ import { AssignmentTypeToggle, BuddyChainEditor, buddyChainError } from '../../c
 import { X, Plus, Trash2, CheckSquare, ShieldCheck, Loader2, FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { localDateKey } from '../../utils/localDate';
+import { employeeAccountsOnly } from '../../utils/employeeAccounts';
 
 export function TaskCreationDrawer({ isOpen, onClose, users = [], categories = [], onSubmit }) {
 
@@ -28,16 +29,8 @@ export function TaskCreationDrawer({ isOpen, onClose, users = [], categories = [
   const [submitting, setSubmitting] = useState(false);
 
 
-  // Filter only internal members (exclude customer accounts)
-  const internalMembers = useMemo(() => {
-    return (users || []).filter((u) => {
-      if (!u) return false;
-      const role = String(u.role || '').trim().toLowerCase();
-      if (!role || role === 'customer' || role === 'msil') return false;
-      if (u.customerName || u.customerCategory) return false;
-      return true;
-    });
-  }, [users]);
+  // Employee accounts only — one shared rule, see utils/employeeAccounts.js.
+  const internalMembers = useMemo(() => employeeAccountsOnly(users), [users]);
 
   // Default fallback categories if none passed
   const defaultCategories = useMemo(

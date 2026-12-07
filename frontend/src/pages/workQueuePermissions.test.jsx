@@ -217,3 +217,57 @@ describe("Create is not offered without Create", () => {
     expect(screen.queryByRole("button", { name: /New Checklist|Add Task/i })).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Assignment is the PC's alone
+// ---------------------------------------------------------------------------
+
+/**
+ * `BILLING_DOER` is what the Billing baseline now resolves to: every Work
+ * Queue cell a person needs to do their own work, and NOT `assignment`.
+ *
+ * The button these two tests look for is the one that used to appear for them
+ * and then 403 on submit — creating a delegated task names its doer, so the
+ * server has always required the assignment cell for it, and the screen asked
+ * only about `tasks.create`.
+ */
+describe("only the PC is offered task assignment", () => {
+  const BILLING_DOER = [
+    cell("work_queue", "tasks", ["view", "create", "edit"]),
+    cell("work_queue", "completion", ["edit"]),
+    cell("work_queue", "checklist", ["view", "create", "edit", "approve"]),
+  ];
+  const PC = [...BILLING_DOER, cell("work_queue", "assignment", ["edit"])];
+
+  const drawPage = async (path, importer) => {
+    const mod = await importer();
+    const Page = mod.default ?? Object.values(mod)[0];
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <Page />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("heading", { level: 1 });
+  };
+
+  test("Billing is offered no Assign Task on Delegation", async () => {
+    signIn(BILLING_DOER);
+    await drawPage("/wq/delegation", () => import("./Delegation/DelegationPage"));
+
+    expect(screen.queryByRole("button", { name: /Assign Task/i })).toBeNull();
+  });
+
+  test("the PC is", async () => {
+    signIn(PC);
+    await drawPage("/wq/delegation", () => import("./Delegation/DelegationPage"));
+
+    expect(screen.getByRole("button", { name: /Assign Task/i })).toBeTruthy();
+  });
+
+  test("Billing is offered no Assign Task on All Tasks either", async () => {
+    signIn(BILLING_DOER);
+    await drawPage("/wq/alltasks", () => import("./AllTasks/AllTasks"));
+
+    expect(screen.queryByRole("button", { name: /Assign Task/i })).toBeNull();
+  });
+});

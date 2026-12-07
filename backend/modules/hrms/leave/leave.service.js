@@ -47,6 +47,7 @@ import {
   HRMS_MODULES as M,
   HRMS_ACTIONS as A,
   SCOPES as S,
+  HRMS_ROLES,
 } from '../../../shared/permissions/constants.js';
 import {
   createLeaveRequestSchema,
@@ -320,7 +321,13 @@ async function buildApprovalChain(employeeId) {
   const employee = await Employee.findOne({ _id: employeeId, deletedAt: null })
     .select('reportingManagerId')
     .lean();
-  if (!employee?.reportingManagerId) return [];
+
+  /**
+   * NO MANAGER AT ALL means the top of the organisation. Their leave is
+   * auto-approved rather than left permanently pending, which is the
+   * reference's rule and is kept.
+   */
+  if (!employee?.reportingManagerId) return { chain: [], autoApprove: true };
 
   const manager = await Employee.findOne({
     _id: employee.reportingManagerId,
@@ -329,21 +336,69 @@ async function buildApprovalChain(employeeId) {
     .select('firstName lastName')
     .lean();
 
-  // A manager who has since been deleted cannot approve anything. Leaving a
-  // step pointing at them would strand every request behind a person who is no
-  // longer there; auto-approval is wrong too, so this falls to the HR override.
-  if (!manager) return [];
+  /**
+   * A MANAGER WHO HAS SINCE BEEN DELETED is a different case, and it used to
+   * be treated as the same one.
+   *
+   * 🔴 THE BUG. This returned `[]`, and `[]` is what the caller reads as "top
+   * of the organisation, approve it". So an ordinary employee whose manager
+   * had left the business had every leave request APPROVE ITSELF the moment
+   * they filed it — no decision, no approver, the days straight onto the
+   * balance. The comment that used to sit here said auto-approval was wrong
+   * and the request should "fall to the HR override"; the code did the
+   * opposite of what the comment promised.
+   *
+   * It now stays PENDING with an empty chain, and `createRequest` tells
+   * everybody holding `leave:approve:org` that it needs them. `decideRequest`
+   * accepts a decision on a chainless request from an org-scoped approver —
+   * nobody else, since there is no manager to be.
+   */
+  if (!manager) return { chain: [], autoApprove: false };
 
-  return [
-    {
-      level: 1,
-      approverEmployeeId: manager._id,
-      approverName: `${manager.firstName ?? ''} ${manager.lastName ?? ''}`.trim(),
-      decision: 'pending',
-      decidedAt: null,
-      comment: null,
-    },
-  ];
+  return {
+    chain: [
+      {
+        level: 1,
+        approverEmployeeId: manager._id,
+        approverName: `${manager.firstName ?? ''} ${manager.lastName ?? ''}`.trim(),
+        decision: 'pending',
+        decidedAt: null,
+        comment: null,
+      },
+    ],
+    autoApprove: false,
+  };
+}
+
+/**
+ * Everybody who can decide any request in the organisation — the HR override.
+ *
+ * Resolved from the two HRMS roles the permission matrix gives
+ * `leave:approve:org` (see shared/permissions/matrix.js). Read through
+ * `User.roles[]` because that is where an account's HRMS role keys live.
+ *
+ * Returns employee ids, which is what `notify` addresses. An organisation that
+ * has configured nobody gets an empty list and no notification — the request
+ * still sits pending and visible on the HR queue, which is better than being
+ * silently approved.
+ */
+async function orgLeaveApprovers() {
+  const { default: User } = await import('../../../models/User.js');
+  const holders = await User.find({
+    status: 'Active',
+    roles: { $in: [HRMS_ROLES.SUPER_ADMIN, HRMS_ROLES.HR_ADMIN] },
+  })
+    .select('_id')
+    .lean();
+  if (holders.length === 0) return [];
+
+  const employees = await Employee.find({
+    userId: { $in: holders.map((u) => u._id) },
+    deletedAt: null,
+  })
+    .select('_id')
+    .lean();
+  return employees.map((e) => e._id);
 }
 
 /**
@@ -399,8 +454,7 @@ export async function createRequest(input, actor, context = {}) {
     );
   }
 
-  const approvalChain = await buildApprovalChain(actor.employeeId);
-  const autoApproved = approvalChain.length === 0;
+  const { chain: approvalChain, autoApprove: autoApproved } = await buildApprovalChain(actor.employeeId);
 
   const row = await LeaveRequest.create({
     employeeId: actor.employeeId,
@@ -456,21 +510,36 @@ export async function createRequest(input, actor, context = {}) {
     * outbound email. The approver opens the request and reads it there.
     */
   const pendingStep = autoApproved ? null : approvalChain[0];
-  if (pendingStep) {
+  if (!autoApproved) {
     const requester = await Employee.findById(actor.employeeId)
       .select('firstName lastName')
       .lean();
     const requesterName =
       `${requester?.firstName ?? ''} ${requester?.lastName ?? ''}`.trim() || 'A team member';
 
-    await notify({
-      to: idStr(pendingStep.approverEmployeeId),
-      type: INBOX_TYPES.LEAVE_PENDING,
-      title: `${requesterName} requested ${durationValue} day(s) of ${type.code}`,
-      body: 'Awaiting your approval.',
-      entity: 'leave_request',
-      entityId: idStr(row._id),
-    });
+    /**
+     * The direct manager when there is one; HR when there is not.
+     *
+     * A chainless pending request is the deleted-manager case (see
+     * `buildApprovalChain`). It used to approve itself, so nobody was told
+     * anything — now the people who can actually decide it hear about it.
+     */
+    const recipients = pendingStep
+      ? [idStr(pendingStep.approverEmployeeId)]
+      : (await orgLeaveApprovers()).map(idStr);
+
+    if (recipients.length > 0) {
+      await notify({
+        to: recipients,
+        type: INBOX_TYPES.LEAVE_PENDING,
+        title: `${requesterName} requested ${durationValue} day(s) of ${type.code}`,
+        body: pendingStep
+          ? 'Awaiting your approval.'
+          : 'Their reporting manager is no longer on record, so it needs an HR decision.',
+        entity: 'leave_request',
+        entityId: idStr(row._id),
+      });
+    }
   }
 
   const [dto2] = await hydrateRequests([row.toObject()]);
@@ -550,15 +619,25 @@ export async function decideRequest(id, input, actor, context = {}) {
 
   const chain = request.approvalChain ?? [];
   const stepIndex = chain.findIndex((step) => step.decision === 'pending');
-  if (stepIndex === -1) {
+
+  /**
+   * A PENDING REQUEST WITH NO CHAIN is the deleted-manager case: there is
+   * nobody to be its level 1, so there is no step to stamp. Only an org-scoped
+   * approver reaches here (`canTeam` needs `isDirectManager`, and the manager
+   * is the person who is gone), so the decision is theirs to make and is
+   * recorded on the request itself plus the audit entry below.
+   */
+  if (stepIndex === -1 && chain.length > 0) {
     throw new HrmsConflictError('This request has no step awaiting a decision.', {
       code: 'LEAVE_NO_PENDING_STEP',
     });
   }
 
-  chain[stepIndex].decision = dto.decision === 'approve' ? 'approved' : 'rejected';
-  chain[stepIndex].decidedAt = new Date();
-  chain[stepIndex].comment = dto.comment ?? null;
+  if (stepIndex !== -1) {
+    chain[stepIndex].decision = dto.decision === 'approve' ? 'approved' : 'rejected';
+    chain[stepIndex].decidedAt = new Date();
+    chain[stepIndex].comment = dto.comment ?? null;
+  }
 
   // One rejection ends it; approval needs every level.
   const status =

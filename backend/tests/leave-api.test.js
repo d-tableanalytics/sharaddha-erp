@@ -32,6 +32,7 @@ import {
 import { employeeReferenceProvider } from '../modules/hrms/employees/employee.provider.js';
 import { AUDIT_ACTIONS } from '../shared/constants/hrms.js';
 import { HRMS_ROLES as R } from '../shared/permissions/constants.js';
+import { INBOX_TYPES } from '../shared/constants/inbox.js';
 import { buildTestApp, stubProtect, withServer, get, post, patch, del } from './helpers/http.js';
 import { startTestMongo, stopTestMongo, syncIndexes, clearCollections } from './helpers/mongo.js';
 
@@ -247,6 +248,104 @@ test('someone with no manager is auto-approved rather than left pending forever'
   const balance = await LeaveBalance.findOne({ employeeId: boss._id }).lean();
   assert.equal(balance.used, 2, 'spent immediately, not left pending');
   assert.equal(balance.pending, 0);
+});
+
+/*
+ * ---------------------------------------------------------------------------
+ * THE DELETED MANAGER
+ * ---------------------------------------------------------------------------
+ * The case the auto-approval test above does NOT cover, and the one that was
+ * broken: an ordinary employee whose reporting manager has since been deleted.
+ * `buildApprovalChain` returned the same empty array for "top of the
+ * organisation" and for "the approver is gone", so the second read as the
+ * first and the request approved itself with nobody deciding anything.
+ */
+test('a request stays PENDING when the reporting manager has been deleted', async () => {
+  const { staffUser, manager, staff, type } = await seedTeam();
+  await Employee.updateOne({ _id: manager._id }, { $set: { deletedAt: new Date() } });
+
+  await withServer(appFor(staffUser), async (url) => {
+    const data = envelope(await post(url, `${L}/requests`, validRequest(type)), 201);
+    assert.equal(data.status, 'pending', 'a request with no live approver approved itself');
+    assert.deepEqual(data.approvalChain, [], 'a step cannot point at a deleted manager');
+  });
+
+  const balance = await LeaveBalance.findOne({ employeeId: staff._id }).lean();
+  assert.equal(balance.used, 0, 'days were spent without a decision');
+  assert.equal(balance.pending, 2, 'the days should be committed, not spent');
+});
+
+test('HR is told about a request that has no manager to approve it', async () => {
+  const { staffUser, manager, type } = await seedTeam();
+  await Employee.updateOne({ _id: manager._id }, { $set: { deletedAt: new Date() } });
+
+  // An HR Admin with a real account, which is how `orgLeaveApprovers` finds them.
+  const { default: User } = await import('../models/User.js');
+  const hrLogin = await User.create({
+    user: 'Hema HR', email: 'hema.hr@shraddha.com', password: 'Password123!',
+    role: 'HR', status: 'Active', roles: [R.HR_ADMIN],
+  });
+  const hrEmployee = await makeEmployee({ firstName: 'Hema', userId: hrLogin._id });
+
+  await withServer(appFor(staffUser), async (url) => {
+    envelope(await post(url, `${L}/requests`, validRequest(type)), 201);
+  });
+
+  const { InboxItem } = await import('../models/hrms/InboxItem.js');
+  const notified = await InboxItem.find({ recipientEmployeeId: hrEmployee._id }).lean();
+  assert.equal(notified.length, 1, 'nobody was told the request needs an HR decision');
+  assert.equal(notified[0].type, INBOX_TYPES.LEAVE_PENDING);
+  assert.match(notified[0].body, /no longer on record/);
+});
+
+test('an org-scoped approver can decide a request that has no chain', async () => {
+  const { staffUser, manager, staff, type } = await seedTeam();
+  await Employee.updateOne({ _id: manager._id }, { $set: { deletedAt: new Date() } });
+
+  let requestId;
+  await withServer(appFor(staffUser), async (url) => {
+    requestId = envelope(await post(url, `${L}/requests`, validRequest(type)), 201).id;
+  });
+
+  const hrUser = userWith([R.HR_ADMIN]);
+  await makeEmployee({ firstName: 'Hr', userId: hrUser._id });
+
+  await withServer(appFor(hrUser), async (url) => {
+    const data = envelope(await post(url, `${L}/requests/${requestId}/decide`, {
+      decision: 'approve',
+    }));
+    assert.equal(data.status, 'approved');
+  });
+
+  const balance = await LeaveBalance.findOne({ employeeId: staff._id }).lean();
+  assert.equal(balance.used, 2, 'the approval did not spend the days');
+  assert.equal(balance.pending, 0, 'the committed days were not released');
+
+  // And the requester hears about it, as they would from any other decision.
+  const { InboxItem } = await import('../models/hrms/InboxItem.js');
+  const told = await InboxItem.find({
+    recipientEmployeeId: staff._id, type: INBOX_TYPES.LEAVE_DECIDED,
+  }).lean();
+  assert.equal(told.length, 1);
+});
+
+test('a chainless pending request is still refused to somebody with no org grant', async () => {
+  const { staffUser, manager, type } = await seedTeam();
+  await Employee.updateOne({ _id: manager._id }, { $set: { deletedAt: new Date() } });
+
+  let requestId;
+  await withServer(appFor(staffUser), async (url) => {
+    requestId = envelope(await post(url, `${L}/requests`, validRequest(type)), 201).id;
+  });
+
+  // A manager of somebody else: team scope, and not this employee's manager.
+  const strangerUser = userWith([R.MANAGER]);
+  await makeEmployee({ firstName: 'Stranger', userId: strangerUser._id });
+
+  await withServer(appFor(strangerUser), async (url) => {
+    const res = await post(url, `${L}/requests/${requestId}/decide`, { decision: 'approve' });
+    errorBody(res, 403);
+  });
 });
 
 test('a request whose range is entirely non-working is refused', async () => {

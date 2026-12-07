@@ -1,24 +1,75 @@
 /**
- * Org chart layout.
+ * Org chart layout — an INDENTED VERTICAL TREE.
  *
- * A port of the reference's layout engine (`OrgSettingsPage.tsx:50-116`) —
- * `buildTree`, `calcLayout`, `nudgeX`, `flatten`, `collectEdges` — kept as pure
- * functions so the geometry can be tested without rendering anything. The
- * reference's maths is sound; only its rendering is Ant Design, and none of
- * that is here.
+ * Pure functions, so the geometry can be tested without rendering anything.
+ * Coordinates are in pixels, origin top-left, with the canvas padding already
+ * added by `layoutForest`.
  *
- * Coordinates are in pixels, origin top-left, before the canvas padding is
- * added. A parent sits centred over the span of its children; sibling subtrees
- * are packed left to right with a fixed gap; separate roots are packed the same
- * way.
+ * ---------------------------------------------------------------------------
+ * ONE PERSON PER ROW. NOTHING IS EVER PLACED BESIDE ANYTHING ELSE.
+ * ---------------------------------------------------------------------------
+ * The chart used to be drawn the conventional way — a parent centred over a
+ * row of its children — and that shape is the reason it could not be used. The
+ * width of a centred tree is set by its WIDEST GENERATION, so it grows with
+ * headcount and nothing ever gives the width back: a manager with fourteen
+ * reports costs about 2,700px on a canvas the browser gives roughly 1,100. The
+ * chart was three screens across at its first generation, and no amount of
+ * scrolling let anyone see a manager and their last report at the same time.
+ *
+ * Softening that — tighter cards, folding teams away, listing only the WIDE
+ * teams downward — reduced the problem without removing it, because the shape
+ * was still fundamentally horizontal.
+ *
+ * So the shape is gone. Every person, at every level, gets their own row, and
+ * depth is expressed as INDENT rather than as a new column:
+ *
+ *     width  = PAD*2 + maxDepth*INDENT + (the card)
+ *     height = one row per visible person
+ *
+ * Width now depends on DEPTH, not on headcount — and depth is bounded by how
+ * many management layers a company has, which is single digits. A 40-person
+ * team and a 4-person team are exactly the same width. Headcount goes into
+ * height, where scrolling is natural and nobody loses their place.
+ *
+ * ---------------------------------------------------------------------------
+ * The cards are fluid
+ * ---------------------------------------------------------------------------
+ * Because there is only ever one card on a row, a card can take the width it is
+ * given rather than a width chosen in advance. `layoutForest` is told how wide
+ * the frame is and sizes every card to reach a common right-hand edge, so the
+ * chart genuinely adjusts to the available screen width instead of being
+ * scaled to fit one. Deeper rows are narrower by exactly their indent, which is
+ * what makes the nesting readable without a single connector being needed to
+ * see it.
+ *
+ * Zoom and pan live in the component: they are a transform over a finished
+ * layout, and baking a scale in here would make every number below depend on
+ * the size of somebody's browser window.
  */
 
-/** The reference's constants, kept identical so the chart reads the same. */
-export const CARD_W = 172;
-export const CARD_H = 96;
-export const GAP_X = 36;
-export const GAP_Y = 64;
-export const PAD = 28;
+// ── The grid ────────────────────────────────────────────────────────────────
+/** A row's height, and the gap between consecutive rows. */
+export const ROW_H = 58;
+export const ROW_GAP = 8;
+/** One level of nesting. */
+export const INDENT = 26;
+/** Canvas margin, so the outermost cards are not flush against the frame. */
+export const PAD = 16;
+/**
+ * The narrowest a card may become.
+ *
+ * A deep branch in a narrow frame would otherwise indent its way down to
+ * nothing. Below this the canvas is allowed to be wider than the frame and
+ * scroll, which is the lesser evil — an unreadable 60px card is not a card.
+ */
+export const MIN_CARD_W = 248;
+/** What the layout assumes when nobody has measured a frame yet. */
+export const DEFAULT_CANVAS_W = 720;
+/**
+ * Where a parent's guide line runs inside its indent step. Half of INDENT, so
+ * the line sits midway between a parent's left edge and its children's.
+ */
+export const GUIDE_X = 13;
 
 /**
  * Group the flat list into trees.
@@ -89,96 +140,161 @@ export function buildForest(nodes = []) {
   return { roots, detached };
 }
 
-/** Shift a positioned subtree horizontally. */
-function nudge(pos, dx) {
-  pos.x += dx;
-  for (const child of pos.children) nudge(child, dx);
-}
-
 /**
- * Position one tree, its own left edge at x = 0.
+ * How many people sit under this node, at any depth.
  *
- * A leaf occupies one card width. A parent spans its children and centres over
- * the midpoint of the first and last, which is what keeps a lopsided tree from
- * leaning.
+ * What a collapsed node has to report. "3 reports" would be a lie about a
+ * manager of three who each manage four — the thing being hidden is twelve
+ * people, and the badge says so.
  */
-function layoutTree(node, depth) {
-  const y = depth * (CARD_H + GAP_Y);
-
-  if (node.children.length === 0) {
-    return { node, x: CARD_W / 2, y, subtreeW: CARD_W, children: [] };
+export function descendantCount(node) {
+  let total = 0;
+  const stack = [...(node.children || [])];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    total += 1;
+    stack.push(...(current.children || []));
   }
-
-  let cursor = 0;
-  const children = [];
-  for (const child of node.children) {
-    const positioned = layoutTree(child, depth + 1);
-    nudge(positioned, cursor);
-    cursor += positioned.subtreeW + GAP_X;
-    children.push(positioned);
-  }
-
-  const spanned = cursor - GAP_X;
-  const centre = (children[0].x + children[children.length - 1].x) / 2;
-
-  return { node, x: centre, y, subtreeW: Math.max(spanned, CARD_W), children };
+  return total;
 }
 
-const flatten = (pos) => [pos, ...pos.children.flatMap(flatten)];
-
-/** Parent-bottom to child-top, for the SVG connector layer. */
-const collectEdges = (pos) =>
-  pos.children.flatMap((child) => [
-    { fromX: pos.x, fromY: pos.y + CARD_H, toX: child.x, toY: child.y, key: `${pos.node.id}-${child.node.id}` },
-    ...collectEdges(child),
-  ]);
+/** Every id that has reports — what Collapse all / Expand all operate on. */
+export function collapsibleIds(roots = []) {
+  const ids = [];
+  const stack = [...roots];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node.children?.length) {
+      ids.push(node.id);
+      stack.push(...node.children);
+    }
+  }
+  return ids;
+}
 
 /**
- * Lay out every tree side by side.
+ * The visible people, in reading order, each with its depth.
+ *
+ * Pre-order: a manager, then everyone under them, then the next manager. That
+ * is the order the rows appear on screen, so "the row below" and "the next
+ * person in the list" are the same thing — which is what makes the chart
+ * navigable by scrolling and by keyboard without a second mental model.
+ *
+ * A collapsed node contributes itself and NONE of its subtree. That is the
+ * whole mechanism by which folding buys back height.
+ */
+function walk(roots, collapsed) {
+  const rows = [];
+  const visit = (node, depth) => {
+    rows.push({ node, depth });
+    if (collapsed.has(node.id)) return;
+    for (const child of node.children) visit(child, depth + 1);
+  };
+  for (const root of roots) visit(root, 0);
+  return rows;
+}
+
+/**
+ * Lay the forest out as one vertical list.
  *
  * @param {object[]} roots from `buildForest`
+ * @param {{ collapsed?: Set<string>, width?: number }} options
+ *   `width` is the frame's inner width; cards are sized to fill it.
  * @returns {{ cards: object[], edges: object[], width: number, height: number }}
  *   coordinates already include the canvas padding, so a caller can position
  *   directly.
  */
-export function layoutForest(roots = []) {
+export function layoutForest(roots = [], { collapsed = new Set(), width = DEFAULT_CANVAS_W } = {}) {
   if (roots.length === 0) return { cards: [], edges: [], width: 0, height: 0 };
 
-  let cursor = 0;
-  const positioned = [];
-  for (const root of roots) {
-    const tree = layoutTree(root, 0);
-    nudge(tree, cursor);
-    cursor += tree.subtreeW + GAP_X;
-    positioned.push(tree);
+  const rows = walk(roots, collapsed);
+  const maxDepth = Math.max(...rows.map((r) => r.depth));
+
+  /*
+   * The canvas is the frame's width, unless the deepest row could not keep a
+   * readable card inside it — then it is as wide as that row needs and the
+   * frame scrolls. Computed from maxDepth rather than per row, so every card
+   * ends at the SAME right-hand edge: a ragged right margin reads as rows of
+   * differing importance, which is not what an indent means.
+   */
+  const needed = PAD * 2 + maxDepth * INDENT + MIN_CARD_W;
+  const canvasW = Math.max(width, needed);
+  const rightEdge = canvasW - PAD;
+
+  const topOf = (index) => PAD + index * (ROW_H + ROW_GAP);
+  const leftOf = (depth) => PAD + depth * INDENT;
+
+  const cards = rows.map(({ node, depth }, index) => ({
+    node,
+    depth,
+    left: leftOf(depth),
+    top: topOf(index),
+    width: rightEdge - leftOf(depth),
+    childCount: node.children?.length ?? 0,
+    hidden: collapsed.has(node.id) ? descendantCount(node) : 0,
+    collapsed: collapsed.has(node.id),
+  }));
+
+  /*
+   * One connector per manager link, drawn from the parent's guide line to the
+   * child's left edge.
+   *
+   * Siblings each draw their own vertical run down the same guide, so the runs
+   * overlap into what reads as a single spine with a tick for each report —
+   * the shape a nested list has had since before there were screens. Drawing
+   * the spine once and the ticks separately would be fewer pixels and a worse
+   * contract: "one path per reporting line" is what makes a connector
+   * countable, and a chart whose lines cannot be counted cannot be checked.
+   */
+  const indexOf = new Map(rows.map((row, index) => [row.node.id, index]));
+  const edges = [];
+  for (const { node, depth } of rows) {
+    if (collapsed.has(node.id)) continue;
+    const parentBottom = topOf(indexOf.get(node.id)) + ROW_H;
+    const guideX = leftOf(depth) + GUIDE_X;
+    for (const child of node.children) {
+      const childIndex = indexOf.get(child.id);
+      if (childIndex === undefined) continue;
+      edges.push({
+        key: `${node.id}-${child.id}`,
+        guideX,
+        fromY: parentBottom,
+        toX: leftOf(depth + 1),
+        toY: topOf(childIndex) + ROW_H / 2,
+      });
+    }
   }
 
-  const all = positioned.flatMap(flatten);
-  const edges = positioned.flatMap(collectEdges);
-
   return {
-    cards: all.map((pos) => ({
-      node: pos.node,
-      // Cards are positioned by their top-left corner; `x` is their centre.
-      left: pos.x - CARD_W / 2 + PAD,
-      top: pos.y + PAD,
-    })),
-    edges: edges.map((e) => ({
-      ...e,
-      fromX: e.fromX + PAD,
-      fromY: e.fromY + PAD,
-      toX: e.toX + PAD,
-      toY: e.toY + PAD,
-    })),
-    width: cursor - GAP_X + PAD * 2,
-    height: Math.max(...all.map((p) => p.y)) + CARD_H + PAD * 2,
+    cards,
+    edges,
+    width: canvasW,
+    height: topOf(rows.length - 1) + ROW_H + PAD,
   };
 }
 
-/** A cubic curve that leaves the parent downward and arrives at the child. */
+/**
+ * The connector, as an SVG path: down the parent's guide, then a rounded turn
+ * in to the child's left edge.
+ *
+ * Orthogonal rather than curved. A curve between two points that are almost
+ * vertically aligned — which, in an indented tree, every connector is — renders
+ * as a wobble rather than as a line, and a column of wobbles is noise. A right
+ * angle with a small radius reads as structure.
+ */
+const R = 8;
+
 export const edgePath = (e) => {
-  const midY = (e.fromY + e.toY) / 2;
-  return `M ${e.fromX} ${e.fromY} C ${e.fromX} ${midY}, ${e.toX} ${midY}, ${e.toX} ${e.toY}`;
+  const drop = e.toY - e.fromY;
+  const run = e.toX - e.guideX;
+  const r = Math.max(0, Math.min(R, drop, run));
+
+  if (r === 0) return `M ${e.guideX} ${e.fromY} L ${e.toX} ${e.toY}`;
+
+  return `M ${e.guideX} ${e.fromY}`
+    + ` L ${e.guideX} ${e.toY - r}`
+    + ` Q ${e.guideX} ${e.toY}, ${e.guideX + r} ${e.toY}`
+    + ` L ${e.toX} ${e.toY}`;
 };
 
 /** Up to two initials, the reference's avatar fallback. */
@@ -191,4 +307,6 @@ export const initialsOf = (name) =>
     .join("")
     .toUpperCase();
 
-export default { buildForest, layoutForest, edgePath, initialsOf };
+export default {
+  buildForest, layoutForest, edgePath, initialsOf, descendantCount, collapsibleIds,
+};

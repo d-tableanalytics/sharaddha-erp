@@ -53,6 +53,7 @@ import { INBOX_TYPES } from '../../shared/constants/inbox.js';
 import { recordSystemAudit } from '../../utils/auditLog.js';
 import { logActivity } from '../activities/activity.controller.js';
 import { officeDayKey, startOfOfficeDay, endOfOfficeDay } from '../../utils/officeDay.js';
+import { isEmployeeAccount } from '../../utils/employeeDirectory.js';
 
 const idOf = (v) => (v == null ? null : String(v?._id ?? v));
 
@@ -92,7 +93,7 @@ export async function resolveBuddyChain(raw) {
   if (ids.some((id) => !mongoose.isValidObjectId(id))) throw new BuddyChainError('One of the selected employees does not exist.');
 
   const [users, employees] = await Promise.all([
-    User.find({ _id: { $in: ids } }).select('user email status').lean(),
+    User.find({ _id: { $in: ids } }).select('user email status role').lean(),
     Employee.find({ userId: { $in: ids }, deletedAt: null }).select('userId status').lean(),
   ]);
   const userById = new Map(users.map((u) => [idOf(u), u]));
@@ -102,6 +103,17 @@ export async function resolveBuddyChain(raw) {
     const user = userById.get(id);
     if (!user) throw new BuddyChainError('One of the selected employees does not exist.');
     const name = user.user || user.email || '';
+    /**
+     * A CUSTOMER IS NOT AN ASSIGNEE.
+     *
+     * Checked here and not only in the picker: the picker is an affordance and
+     * this is the rule. A request that names a customer id directly — a stale
+     * tab, a replayed call, a hand-written one — is refused with the same
+     * message whatever built it.
+     */
+    if (!isEmployeeAccount(user)) {
+      throw new BuddyChainError(`${name} is not an employee account and cannot be given internal work.`);
+    }
     if (user.status && user.status !== 'Active') {
       throw new BuddyChainError(`${name} is not an active user and cannot be in a buddy chain.`);
     }
@@ -122,11 +134,15 @@ export async function resolveActiveAssignee(rawId) {
   if (!id || !mongoose.isValidObjectId(id)) throw new BuddyChainError('Select the employee to assign this task to.');
 
   const [user, employee] = await Promise.all([
-    User.findById(id).select('user email status').lean(),
+    User.findById(id).select('user email status role').lean(),
     Employee.findOne({ userId: id, deletedAt: null }).select('status').lean(),
   ]);
   if (!user) throw new BuddyChainError('The selected employee does not exist.');
   const name = user.user || user.email || '';
+  // Same rule as a chain member — see resolveBuddyChain.
+  if (!isEmployeeAccount(user)) {
+    throw new BuddyChainError(`${name} is not an employee account and cannot be given internal work.`);
+  }
   if (user.status && user.status !== 'Active') throw new BuddyChainError(`${name} is not an active user.`);
   if (employee && !WORKING_EMPLOYEE_STATUSES.includes(employee.status)) {
     throw new BuddyChainError(`${name} is ${employee.status} and cannot be assigned work.`);

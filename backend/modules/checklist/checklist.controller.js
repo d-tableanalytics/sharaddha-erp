@@ -24,6 +24,7 @@ import {
   resolveBuddyChain, resolveActiveAssignee, sameChain, splitName, assignmentEvent, runBuddySweep, BuddyChainError,
 } from '../workqueue/buddy.service.js';
 import { recordAudit } from '../../utils/auditLog.js';
+import { listEmployeeAccounts } from '../../utils/employeeDirectory.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -62,6 +63,40 @@ const isManager = (user) =>
   || LEGACY_MANAGER_ROLES.includes(user?.role);
 
 /**
+ * THE PC — may work a task that is assigned to somebody else.
+ *
+ * Narrower than `isManager` on purpose. A manager sees and runs the WHOLE
+ * queue: the routine catalogue, the department scoreboards, every row in the
+ * company. A Process Coordinator needs none of that — they need the doer's
+ * powers on the doer's own row, so they can finish a task for a colleague who
+ * is out. Those are different grants and they now have different keys.
+ *
+ * Everything the doer must satisfy, the PC must satisfy: proof documents,
+ * mandatory fields, the mirror rules. This widens WHOSE row, never WHAT may be
+ * done to it.
+ */
+const canActOnBehalf = (user) => can(user, 'work_queue', 'on_behalf', 'edit');
+
+/** May this user work this occurrence — as its doer, a manager, or the PC? */
+const mayWorkOccurrence = (user, task) =>
+  isManager(user)
+  || canActOnBehalf(user)
+  || String(task?.doer ?? '') === String(user?._id ?? '');
+
+/**
+ * May this user decide WHO does a task?
+ *
+ * The Task Assignment cell, and nothing else. It used to be `isManager`, which
+ * meant the question "may you run the queue" was also answering "may you hand
+ * work to people" — and the doer baseline shipped the assignment key to every
+ * role, so the Billing team could reassign anybody's checklist.
+ */
+const canAssignWork = (user) => can(user, 'work_queue', 'assignment', 'edit');
+
+/** Who sees rows that are not their own — a manager, or the PC. */
+const seesWholeQueue = (user) => isManager(user) || canActOnBehalf(user);
+
+/**
  * What this user may do with O2D stage tasks — the same answer O2D's own My
  * Tasks gives, read from the live stage master rather than copied here.
  *
@@ -88,7 +123,10 @@ async function o2dAbilityFor(user) {
  * the personal queue instead, which is what My Work shows.
  */
 function visibilityScope(user, ability, { mine = false } = {}) {
-  if (isManager(user) && !mine) return null;
+  // The PC sees the whole list for the same reason a manager does: they cannot
+  // complete a colleague's checklist without being able to find it. It widens
+  // the LIST only — `mayWorkOccurrence` still decides what may be done to a row.
+  if (seesWholeQueue(user) && !mine) return null;
   const branches = [{ doer: user._id }];
   const openO2d = { sourceType: 'o2d_stage', status: { $in: ['pending', 'overdue'] } };
   if (ability.all) {
@@ -470,7 +508,8 @@ export async function getSummary(req, res, next) {
  */
 export async function getRoutines(req, res, next) {
   try {
-    if (!isManager(req.user)) {
+    // A manager, or the PC: re-pointing a routine means first finding it.
+    if (!seesWholeQueue(req.user) && !canAssignWork(req.user)) {
       return res.status(403).json({ success: false, message: 'Only managers can view the routine catalogue.' });
     }
 
@@ -664,8 +703,9 @@ export async function createRoutine(req, res, next) {
      */
     let chain = [];
     if (assignmentType === 'buddy') {
-      if (!isManager(req.user)) {
-        return res.status(403).json({ success: false, message: 'Only managers can set up a buddy chain.' });
+      // A chain puts OTHER people on the hook as backups, which is assigning.
+      if (!canAssignWork(req.user)) {
+        return res.status(403).json({ success: false, message: 'Only the PC can set up a buddy chain.' });
       }
       try {
         chain = await resolveBuddyChain(buddyChain);
@@ -680,13 +720,31 @@ export async function createRoutine(req, res, next) {
       return res.status(400).json({ success: false, message: 'Task name, task code, assignee, and start date are required.' });
     }
 
-    if (!isManager(req.user) && String(doer) !== String(req.user._id)) {
-      return res.status(403).json({ success: false, message: 'Non-managers can only create checklist tasks for themselves.' });
+    /**
+     * CREATING A ROUTINE FOR SOMEBODY ELSE IS ASSIGNING THEM WORK.
+     *
+     * Was `isManager`, i.e. `administer_work_queue`. Restricted to the Task
+     * Assignment cell so it lines up with every other way of naming a doer,
+     * and so the one role that schedules work is the one role that can do it
+     * here too. Making a routine for YOURSELF is untouched: that is not
+     * assignment, and every doer keeps it.
+     */
+    if (String(doer) !== String(req.user._id) && !canAssignWork(req.user)) {
+      return res.status(403).json({ success: false, message: 'Only the PC can create checklist tasks for other employees.' });
     }
 
-    // Look up the doer's name
-    const doerUser = chain[0] ? { user: chain[0].name } : await User.findById(doer).select('user email').lean();
-    const nameParts = (doerUser?.user || doerUser?.email || '').split(' ');
+    // Look up the doer's name. A single assignee is held to the same bar as a
+    // chain member — an active employee account, never a customer.
+    let doerName = chain[0]?.name ?? '';
+    if (!chain[0]) {
+      try {
+        doerName = (await resolveActiveAssignee(doer)).name;
+      } catch (err) {
+        if (err instanceof BuddyChainError) return res.status(400).json({ success: false, message: err.message });
+        throw err;
+      }
+    }
+    const nameParts = doerName.split(' ');
     const doerFirstName = nameParts[0] || '';
     const doerLastName = nameParts.slice(1).join(' ') || '';
 
@@ -740,7 +798,16 @@ export async function createRoutine(req, res, next) {
  */
 export async function updateRoutine(req, res, next) {
   try {
-    if (!isManager(req.user)) {
+    /**
+     * A manager, or whoever may assign.
+     *
+     * Changing a routine's doer or its buddy chain happens HERE as well as on
+     * the reassign button, so a gate that admitted only managers would leave
+     * the PC able to re-point one occurrence and not the routine behind it.
+     * The assignment changes inside are separately gated below — holding the
+     * cell gets you into the editor, it does not decide what you may change.
+     */
+    if (!isManager(req.user) && !canAssignWork(req.user)) {
       return res.status(403).json({ success: false, message: 'Only managers can update routines.' });
     }
 
@@ -761,9 +828,13 @@ export async function updateRoutine(req, res, next) {
 
     let chainChange = null;
     try {
-      chainChange = await applyRoutineChainEdit(routine, req.body);
+      chainChange = await applyRoutineChainEdit(routine, req.body, req.user);
     } catch (err) {
-      if (err instanceof BuddyChainError) return res.status(400).json({ success: false, message: err.message });
+      // `status` so an assignment refusal answers 403 while a malformed chain
+      // still answers 400 — see applyRoutineChainEdit.
+      if (err instanceof BuddyChainError) {
+        return res.status(err.status ?? 400).json({ success: false, message: err.message });
+      }
       throw err;
     }
     const isBuddy = routine.assignmentType === 'buddy';
@@ -781,9 +852,26 @@ export async function updateRoutine(req, res, next) {
 
     // Re-resolve doer name if doer changed
     if (req.body.doer && !isBuddy) {
-      const doerUser = await User.findById(req.body.doer).select('user email').lean();
-      if (!doerUser) return res.status(400).json({ success: false, message: 'That assignee does not exist.' });
-      const nameParts = (doerUser?.user || doerUser?.email || '').split(' ');
+      /**
+       * MOVING A ROUTINE TO A DIFFERENT PERSON IS REASSIGNMENT.
+       *
+       * This endpoint is manager-gated, and before this change that was the
+       * whole check — so a manager who did not hold the Task Assignment cell
+       * could still re-point a routine through the edit dialog while the
+       * reassign button next to it refused them. The two paths change the same
+       * field and now answer to the same key.
+       */
+      if (String(req.body.doer) !== before.doer && !canAssignWork(req.user)) {
+        return res.status(403).json({ success: false, message: 'Only the PC can change who a routine is assigned to.' });
+      }
+      let name;
+      try {
+        name = (await resolveActiveAssignee(req.body.doer)).name;
+      } catch (err) {
+        if (err instanceof BuddyChainError) return res.status(400).json({ success: false, message: err.message });
+        throw err;
+      }
+      const nameParts = name.split(' ');
       routine.doerFirstName = nameParts[0] || '';
       routine.doerLastName = nameParts.slice(1).join(' ') || '';
     }
@@ -855,12 +943,30 @@ async function cascadeRoutineEdit(routine, before, actor, now = new Date()) {
  * Apply a Buddy System edit to `routine` (unsaved). Returns 'on' when the
  * routine now has a new chain, 'off' when the chain was dropped, else null.
  */
-async function applyRoutineChainEdit(routine, body) {
+async function applyRoutineChainEdit(routine, body, actor) {
   if (body.assignmentType === undefined && body.buddyChain === undefined) return null;
   const nextType = body.assignmentType ?? routine.assignmentType ?? 'single';
 
+  /**
+   * ON AN ACTUAL CHANGE, NOT ON THE FIELD BEING PRESENT.
+   *
+   * The edit dialog posts the whole form every time, `assignmentType`
+   * included, so "did the request mention assignment" is true of every save —
+   * gating on that would refuse a manager renaming a routine. Each branch
+   * below therefore checks the permission only once it knows something would
+   * actually move, and returns `null` untouched when nothing would.
+   */
+  const refuseUnlessAssigner = () => {
+    if (!canAssignWork(actor)) {
+      const err = new BuddyChainError('Only the PC can change who a routine is assigned to.');
+      err.status = 403;
+      throw err;
+    }
+  };
+
   if (nextType === 'single') {
     if (routine.assignmentType !== 'buddy') return null;
+    refuseUnlessAssigner();
     routine.assignmentType = 'single';
     routine.buddyChain = [];
     return 'off';
@@ -869,6 +975,7 @@ async function applyRoutineChainEdit(routine, body) {
 
   const chain = await resolveBuddyChain(body.buddyChain ?? routine.buddyChain);
   if (routine.assignmentType === 'buddy' && sameChain(chain, routine.buddyChain)) return null;
+  refuseUnlessAssigner();
 
   const { first, last } = splitName(chain[0].name);
   routine.assignmentType = 'buddy';
@@ -979,7 +1086,10 @@ export async function completeTask(req, res, next) {
 
     // An O2D row is authorised by O2D (`completeMirroredTask` → `canWorkStage`),
     // which also admits a team task's whole role — it has no doer to compare.
-    if (!isO2dMirror(task) && !isManager(req.user) && String(task.doer) !== String(req.user._id)) {
+    // The doer, a manager, or the PC acting on the doer's behalf. The PC does
+    // not become the doer: `task.doer` is untouched below, and `completedBy`
+    // records who actually pressed the button.
+    if (!isO2dMirror(task) && !mayWorkOccurrence(req.user, task)) {
       return res.status(403).json({ success: false, message: 'Not authorized to complete this task.' });
     }
 
@@ -1063,7 +1173,7 @@ export async function markNonFunctional(req, res, next) {
      */
     if (isO2dMirror(task)) return refuseMirrorEdit(res, 'marked non-functional');
 
-    if (!isManager(req.user) && String(task.doer) !== String(req.user._id)) {
+    if (!mayWorkOccurrence(req.user, task)) {
       return res.status(403).json({ success: false, message: 'Not authorized to modify this task.' });
     }
 
@@ -1083,8 +1193,16 @@ export async function markNonFunctional(req, res, next) {
  */
 export async function reassignTask(req, res, next) {
   try {
-    if (!isManager(req.user)) {
-      return res.status(403).json({ success: false, message: 'Only managers can reassign tasks.' });
+    /**
+     * The Task Assignment cell, not "is a manager".
+     *
+     * This is THE reassignment endpoint, so it has to be the one the PC can
+     * reach — and it has to stop everybody else. `isManager` did neither: it
+     * admitted every supervisory role and locked out the one role whose job
+     * this now is.
+     */
+    if (!canAssignWork(req.user)) {
+      return res.status(403).json({ success: false, message: 'Only the PC can reassign tasks.' });
     }
 
     const task = await ChecklistOccurrence.findById(req.params.id);
@@ -1279,10 +1397,15 @@ export async function markSeen(req, res, next) {
  */
 export async function getUsers(req, res, next) {
   try {
-    const users = await User.find({ status: 'Active' })
-      .select('user email role')
-      .sort({ user: 1 })
-      .lean();
+    /**
+     * EMPLOYEES ONLY.
+     *
+     * This was `User.find({ status: 'Active' })`, which is every customer
+     * account in the business as well — and this endpoint feeds the Buddy
+     * System pickers, so customers were offered as assignees for internal
+     * work. See utils/employeeDirectory.js.
+     */
+    const users = await listEmployeeAccounts();
 
     res.json({ success: true, data: users });
   } catch (err) {

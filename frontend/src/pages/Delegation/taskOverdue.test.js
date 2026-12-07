@@ -41,8 +41,33 @@ describe('relationTo', () => {
   const task = { assignerId: 'a1', doerId: 'd1' };
 
   test('the assigner owns the task; the doer does not', () => {
-    expect(relationTo(task, { _id: 'a1', role: 'Billing' })).toEqual({ owner: true, assigner: true, doer: false });
-    expect(relationTo(task, { _id: 'd1', role: 'Billing' })).toEqual({ owner: false, assigner: false, doer: true });
+    expect(relationTo(task, { _id: 'a1', role: 'Billing' }))
+      .toEqual({ owner: true, assigner: true, doer: false, isDoer: false, onBehalf: false });
+    expect(relationTo(task, { _id: 'd1', role: 'Billing' }))
+      .toEqual({ owner: false, assigner: false, doer: true, isDoer: true, onBehalf: false });
+  });
+
+  test("the PC is a doer of somebody else's task, and never its owner", () => {
+    // Acting on behalf gives the doer's buttons, not the assigner's: the PC
+    // may move the work and may not verify it or move its deadline.
+    // `canAction` reads the grants the server resolved, not the role name.
+    const pc = {
+      _id: 'pc1',
+      role: 'PC',
+      grants: [{ module: 'work_queue', submodule: 'on_behalf', actions: ['edit'] }],
+    };
+    expect(relationTo(task, pc)).toEqual({
+      owner: false, assigner: false, doer: true, isDoer: false, onBehalf: true,
+    });
+  });
+
+  test('a doer who also holds the PC key is not flagged as acting on behalf', () => {
+    const doerWithKey = {
+      _id: 'd1',
+      role: 'PC',
+      grants: [{ module: 'work_queue', submodule: 'on_behalf', actions: ['edit'] }],
+    };
+    expect(relationTo(task, doerWithKey).onBehalf).toBe(false);
   });
 
   test('a manager owns every task', () => {

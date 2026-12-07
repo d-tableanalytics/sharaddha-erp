@@ -119,7 +119,7 @@ export function TaskDetailsDrawer({
    * deadline. Nobody verifies their own work unless they also set it.
    */
   const rel = relationTo(task, user);
-  const mayVerify = canVerify && rel.owner && !(rel.doer && !rel.assigner && task.verificationRequired);
+  const mayVerify = canVerify && rel.owner && !(rel.isDoer && !rel.assigner && task.verificationRequired);
   const mayReviseDate = rel.owner && !mirrored && task.status !== 'Completed';
   const doerSubmits = !rel.owner && task.verificationRequired;
   const quickStatuses = !rel.owner && task.status === 'Completed'

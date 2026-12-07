@@ -199,13 +199,28 @@ export function AllTasks() {
   const [searchParams] = useSearchParams();
   const currentUser = useUserStore((s) => s.user);
 
+  // Declared here rather than beside the bulk-control flags below, because
+  // `isAdmin` reads it — see the note on that.
+  const { can } = usePermissions();
+
   const currentUserId = currentUser?._id || currentUser?.id;
   const userRole = String(currentUser?.role || '').toUpperCase();
+  /**
+   * Who sees the whole company's tasks rather than their own.
+   *
+   * The four role names are kept because they are what this screen has always
+   * admitted, and dropping them would demote every manager on the day this
+   * ships. The PC is added by its CELL rather than by name: it can work and
+   * finish anybody's task, so a list scoped to its own rows would show it
+   * nothing to act on. The server applies the same widening (`seesWholeQueue`
+   * in delegation.controller.js), so the screen and the payload agree.
+   */
   const isAdmin =
     userRole === 'ADMIN' ||
     userRole === 'SUPERADMIN' ||
     userRole === 'SUPER ADMIN' ||
-    userRole === 'MANAGEMENT';
+    userRole === 'MANAGEMENT' ||
+    can('work_queue', 'on_behalf', 'edit');
 
   // ── Data states ──────────────────────────────────────────────────────────
   const [rawTasks, setRawTasks] = useState([]);
@@ -246,8 +261,9 @@ export function AllTasks() {
    * status of a selection, or binning it, is authority over other people's
    * work rather than editing your own.
    */
-  const { can } = usePermissions();
-  const canCreate = can('work_queue', 'tasks', 'create');
+  // Creating a delegated task also names its doer, so the server demands both
+  // cells — see the matching note on DelegationPage.
+  const canCreate = can('work_queue', 'tasks', 'create') && can('work_queue', 'assignment', 'edit');
   const canBulkEdit = can('work_queue', 'administration', 'approve');
   const canBulkDelete = can('work_queue', 'administration', 'delete');
 

@@ -49,6 +49,9 @@ export const o2dApi = {
   checkDuplicate: (poNumber, customerName) =>
     o2dClient.get("/orders/check-duplicate", { poNumber, customerName }),
 
+  /** Employee accounts the intake form may name as the order's salesperson. */
+  salesPeople: () => o2dClient.get("/salespeople"),
+
   // ── Customer Portal bookings (§3) ───────────────────────────────────────
   //
   // A booking is addressed by its human-readable id (`BO-`/`SO-YYYY-######`),

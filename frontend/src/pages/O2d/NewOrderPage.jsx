@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 
@@ -48,6 +48,21 @@ export function NewOrderPage() {
     remarks: "",
   });
   const [items, setItems] = useState([{ ...EMPTY_LINE }]);
+
+  /**
+   * ── the salesperson who owns this order ─────────────────────────────────
+   *
+   * OPTIONAL, and blank means "me". The server has always stamped the person
+   * keying the order in as `salesPerson`; this field is how somebody keying a
+   * PO on a colleague's behalf says so, and leaving it alone keeps exactly the
+   * old behaviour. Legacy orders and booking-driven intake are untouched.
+   *
+   * The list is employee accounts only — the server decides that, from the
+   * same directory the Work Queue pickers read.
+   */
+  const [salesPeople, setSalesPeople] = useState([]);
+  const [salesPersonId, setSalesPersonId] = useState("");
+  const [salesSearch, setSalesSearch] = useState("");
   const [duplicate, setDuplicate] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [fieldError, setFieldError] = useState(null);
@@ -59,6 +74,31 @@ export function NewOrderPage() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+
+  /**
+   * Loaded once. A failed load leaves the picker empty and the field blank,
+   * which falls back to the creator — intake must not become impossible
+   * because a lookup is down.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const rows = await o2dApi.salesPeople();
+        if (!cancelled) setSalesPeople(rows ?? []);
+      } catch {
+        if (!cancelled) setSalesPeople([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const salesPersonLabel = (u) => u?.user || u?.email || "";
+  const filteredSalesPeople = useMemo(() => {
+    const q = salesSearch.trim().toLowerCase();
+    if (!q) return salesPeople;
+    return salesPeople.filter((u) => salesPersonLabel(u).toLowerCase().includes(q));
+  }, [salesPeople, salesSearch]);
 
   // ── the live duplicate check ────────────────────────────────────────────
   const checkDuplicate = useCallback(async () => {
@@ -191,6 +231,9 @@ export function NewOrderPage() {
           : form.promiseDateOverrideReason.trim() || null,
         stockStatus: form.stockStatus.trim() || null,
         remarks: form.remarks.trim() || null,
+        // Omitted when blank, so the server applies its "the creator owns it"
+        // default rather than being told null explicitly.
+        salesPerson: salesPersonId || null,
         items: lines,
       });
 
@@ -390,6 +433,42 @@ export function NewOrderPage() {
                 value={form.promiseDate}
                 onChange={(e) => set("promiseDate", e.target.value)}
               />
+            </div>
+
+            {/*
+              §5 — the salesperson this order belongs to.
+
+              A search box over the employee list rather than a bare select:
+              the list is every member of staff, and scrolling it is not how
+              anybody finds a name. Blank is a legitimate answer and means the
+              person keying this in.
+            */}
+            <div>
+              <label className={label} htmlFor="salesPerson">
+                Salesperson
+              </label>
+              <input
+                id="salesPersonSearch"
+                className={input}
+                placeholder="Search staff by name…"
+                value={salesSearch}
+                onChange={(e) => setSalesSearch(e.target.value)}
+                aria-label="Search salespeople"
+              />
+              <select
+                id="salesPerson"
+                className={`${input} mt-2`}
+                value={salesPersonId}
+                onChange={(e) => setSalesPersonId(e.target.value)}
+              >
+                <option value="">Me ({"—"} leave blank to own this order)</option>
+                {filteredSalesPeople.map((u) => (
+                  <option key={u._id} value={u._id}>
+                    {salesPersonLabel(u)}
+                    {u.role ? ` (${u.role})` : ""}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>

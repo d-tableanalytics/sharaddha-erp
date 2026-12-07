@@ -57,6 +57,21 @@ export function relationTo(task, user) {
   const manager = canAction(user, 'work_queue', 'administration', 'view')
     || LEGACY_MANAGER_ROLES.includes(user?.role);
   const assigner = sameId(task?.assignerId, userId);
-  const doer = sameId(task?.doerId, userId);
-  return { owner: manager || assigner, assigner, doer };
+  const isDoer = sameId(task?.doerId, userId);
+  /**
+   * The PC stands where the doer stands, on anybody's task — mirroring
+   * `relationTo` on the server, which is the authority. Not an OWNER: acting
+   * for someone is not the same as having set them the work, so the PC gets
+   * the doer's buttons and not the assigner's, and a task that needs
+   * verification still needs somebody else to verify it.
+   */
+  const onBehalf = !isDoer && canAction(user, 'work_queue', 'on_behalf', 'edit');
+  /**
+   * `isDoer` is kept beside the widened `doer` because the two answer
+   * different questions — see the matching note on the server. "May you move
+   * this along" is `doer`; "would verifying this be signing off your own work"
+   * is `isDoer`, and a Super Admin satisfies every cell including on-behalf,
+   * so collapsing them would hide Verify from the one account that must have it.
+   */
+  return { owner: manager || assigner, assigner, doer: isDoer || onBehalf, isDoer, onBehalf };
 }

@@ -313,7 +313,7 @@ export function RemarkModal({ isOpen, onClose, taskIds, onSuccess }) {
 // 5. EditChecklistModal
 // ═════════════════════════════════════════════════════════════════════════════
 
-export function EditChecklistModal({ isOpen, onClose, routine, users, onSuccess }) {
+export function EditChecklistModal({ isOpen, onClose, routine, users, canAssign = false, onSuccess }) {
   const [loading, setLoading] = useState(false);
   const [form, setForm] = useState({});
 
@@ -377,7 +377,7 @@ export function EditChecklistModal({ isOpen, onClose, routine, users, onSuccess 
               ))}
             </select>
           </div>
-          {form.assignmentType !== 'buddy' && (
+          {form.assignmentType !== 'buddy' && canAssign && (
             <div>
               <label className={labelClass}>Assigned To</label>
               <select value={form.doer || ''} onChange={(e) => set('doer', e.target.value)} className={fieldClass}>
@@ -390,7 +390,7 @@ export function EditChecklistModal({ isOpen, onClose, routine, users, onSuccess 
           )}
         </div>
 
-        <div className="space-y-2">
+        <div className={canAssign ? 'space-y-2' : 'hidden'}>
           <span className={labelClass}>Assignment Type</span>
           <AssignmentTypeToggle value={form.assignmentType || 'single'} onChange={(v) => set('assignmentType', v)} />
           {form.assignmentType === 'buddy' && (
@@ -455,7 +455,15 @@ export function EditChecklistModal({ isOpen, onClose, routine, users, onSuccess 
 // 6. CreateChecklistDrawer
 // ═════════════════════════════════════════════════════════════════════════════
 
-export function CreateChecklistDrawer({ isOpen, onClose, users, isAdmin, currentUser, onSuccess }) {
+/**
+ * `canAssign` — may this user name somebody OTHER than themselves?
+ *
+ * Was `isAdmin`, i.e. "runs the whole queue". That is the wrong question and
+ * it was the one the server asked too, so every role that could run the queue
+ * could hand out work. Both sides now ask the Task Assignment cell, which only
+ * the PC holds. Someone without it still creates checklists — for themselves.
+ */
+export function CreateChecklistDrawer({ isOpen, onClose, users, canAssign, currentUser, onSuccess }) {
   const [loading, setLoading] = useState(false);
   const isSubmittingRef = useRef(false);
   const [form, setForm] = useState({
@@ -479,7 +487,7 @@ export function CreateChecklistDrawer({ isOpen, onClose, users, isAdmin, current
         taskName: '',
         taskCode: '',
         frequency: 'daily',
-        doer: isAdmin ? '' : currentUser?._id || '',
+        doer: canAssign ? '' : currentUser?._id || '',
         assignmentType: 'single',
         buddyChain: ['', ''],
         department: '',
@@ -490,7 +498,7 @@ export function CreateChecklistDrawer({ isOpen, onClose, users, isAdmin, current
       });
       isSubmittingRef.current = false;
     }
-  }, [isOpen, isAdmin, currentUser]);
+  }, [isOpen, canAssign, currentUser]);
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -566,7 +574,7 @@ export function CreateChecklistDrawer({ isOpen, onClose, users, isAdmin, current
   const isInvalidDateRange = form.frequency !== 'once' && form.endDate && new Date(form.startDate) > new Date(form.endDate);
 
   return (
-    <Drawer isOpen={isOpen} onClose={onClose} title={isAdmin ? 'New Checklist' : 'Add Checklist Task'} maxWidth="max-w-lg">
+    <Drawer isOpen={isOpen} onClose={onClose} title={canAssign ? 'New Checklist' : 'Add Checklist Task'} maxWidth="max-w-lg">
       <div className="space-y-5">
         <div>
           <label className={labelClass}>Task Name *</label>
@@ -599,7 +607,7 @@ export function CreateChecklistDrawer({ isOpen, onClose, users, isAdmin, current
           </div>
           <div className={form.assignmentType === 'buddy' ? 'hidden' : undefined}>
             <label className={labelClass}>Assigned To *</label>
-            {isAdmin ? (
+            {canAssign ? (
               <select value={form.doer} onChange={(e) => set('doer', e.target.value)} className={fieldClass}>
                 <option value="">Select user…</option>
                 {(users || []).map((u) => (
@@ -612,8 +620,8 @@ export function CreateChecklistDrawer({ isOpen, onClose, users, isAdmin, current
           </div>
         </div>
 
-        {/* Buddy chains put other people on the hook, so they are a manager's call. */}
-        {isAdmin && (
+        {/* Buddy chains put other people on the hook, so they are the PC's call. */}
+        {canAssign && (
           <div className="space-y-2">
             <span className={labelClass}>Assignment Type</span>
             <AssignmentTypeToggle

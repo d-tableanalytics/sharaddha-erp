@@ -147,6 +147,22 @@ export const checkDuplicate = async (req, res, next) => {
   }
 };
 
+/**
+ * GET /o2d/salespeople
+ *
+ * The Create Order form's Salesperson picker. Employee accounts only — the
+ * same directory the Work Queue pickers read, so "who is an employee" has one
+ * answer in this portal rather than one per screen.
+ */
+export const listSalesPeople = async (req, res, next) => {
+  try {
+    const data = await orders.listSalesPeople();
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // ---------------------------------------------------------------------------
 // Customer Portal bookings (§3)
 // ---------------------------------------------------------------------------
@@ -798,7 +814,7 @@ export const listStageMasters = async (req, res, next) => {
 };
 
 export default {
-  createOrder, listOrders, getOrder, updateOrder, checkDuplicate,
+  createOrder, listOrders, getOrder, updateOrder, checkDuplicate, listSalesPeople,
   listBookings, getBooking,
   listItems, replaceItems,
   complete, advanceDecision, skip, reopen, hold, resume,

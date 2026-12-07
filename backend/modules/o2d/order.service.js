@@ -49,6 +49,7 @@ import {
   O2dWorkflowError,
 } from './stage.engine.js';
 import { resolveBookingForIntake } from './booking.service.js';
+import { isEmployeeAccount, listEmployeeAccounts } from '../../utils/employeeDirectory.js';
 
 /** Statuses that make an order "live" for the purposes of §26's uniqueness. */
 const LIVE_STATUSES = [ORDER_STATUS.OPEN, ORDER_STATUS.ON_HOLD, ORDER_STATUS.CLOSED];
@@ -108,6 +109,58 @@ async function recomputeTotals(orderId) {
     },
   );
 }
+
+/**
+ * THE SALESPERSON ON AN ORDER.
+ *
+ * `salesPerson` / `salesPersonName` have always been on the model, and the
+ * intake form had no way to set them — every order was stamped with whoever
+ * keyed it in. The field is now on the form, which means an id arrives from a
+ * browser and has to be checked.
+ *
+ * Two rules, and they are the reason this is a function rather than an
+ * assignment:
+ *
+ *   It must be an EMPLOYEE. A customer id would otherwise be storable as the
+ *   salesperson on the business's own order, and `populate` would happily
+ *   render it. The same directory the Work Queue pickers use decides.
+ *
+ *   The NAME IS STORED, not only the ref. Every list, export and report here
+ *   reads lean rows without populating, so a ref alone shows a blank column.
+ *   `customerName` is denormalised beside `customer` for exactly this reason;
+ *   this follows it.
+ *
+ * @returns {Promise<{ salesPerson: ObjectId|null, salesPersonName: string|null }>}
+ * @throws {O2dWorkflowError} 400 when the id is not an employee account
+ */
+export async function resolveSalesPerson(salesPersonId, { fallbackActor = null } = {}) {
+  if (!salesPersonId) {
+    // Unchanged default: the person keying the order in owns it until somebody
+    // says otherwise. Legacy orders and booking-driven intake are untouched.
+    return {
+      salesPerson: fallbackActor?._id ?? null,
+      salesPersonName: fallbackActor ? (fallbackActor.user ?? fallbackActor.email ?? null) : null,
+    };
+  }
+
+  const { default: User } = await import('../../models/User.js');
+  const user = await User.findById(salesPersonId).select('user email role status').lean();
+  if (!user) {
+    throw new O2dWorkflowError('That salesperson no longer exists.', {
+      status: 400, code: 'O2D_SALESPERSON_INVALID',
+    });
+  }
+  if (!isEmployeeAccount(user) || user.status !== 'Active') {
+    throw new O2dWorkflowError(
+      `${user.user || user.email || 'That account'} is not an active employee and cannot be an order's salesperson.`,
+      { status: 400, code: 'O2D_SALESPERSON_INVALID' },
+    );
+  }
+  return { salesPerson: user._id, salesPersonName: user.user ?? user.email ?? null };
+}
+
+/** The accounts the Create Order form may offer as a salesperson. */
+export const listSalesPeople = () => listEmployeeAccounts();
 
 /**
  * Create an order, its lines and its twelve stages.
@@ -200,6 +253,10 @@ export async function createOrder(input, actor, { req = null, now = new Date() }
     ? (await resolveBookingForIntake(sourceBookingId, { customerName })).link
     : null;
 
+  // Validated BEFORE the write, beside the booking resolution and for the same
+  // reason: a request that fails a rule writes nothing at all.
+  const salesPersonFields = await resolveSalesPerson(salesPerson, { fallbackActor: actor });
+
   const order = await O2dOrder.create({
     poNumber: String(poNumber).trim(),
     poNumberKey: o2dKey(poNumber),
@@ -213,8 +270,7 @@ export async function createOrder(input, actor, { req = null, now = new Date() }
     sourceBooking: bookingLink
       ? { ...bookingLink, linkedAt: now, linkedBy: actor?._id ?? null }
       : null,
-    salesPerson: salesPerson ?? actor?._id ?? null,
-    salesPersonName: salesPerson ? null : (actor?.user ?? actor?.email ?? null),
+    ...salesPersonFields,
     promiseDate: promiseDate ? new Date(promiseDate) : null,
     // Stamped only when the exception was actually used, so a normal order does
     // not carry an empty override that reads as one.
@@ -324,7 +380,14 @@ export async function updateOrder(orderId, patch, actor, { req = null } = {}) {
     order.customerKey = o2dKey(patch.customerName);
   }
   if (patch.customer !== undefined) order.customer = patch.customer;
-  if (patch.salesPerson !== undefined) order.salesPerson = patch.salesPerson;
+  if (patch.salesPerson !== undefined) {
+    // Re-resolved rather than assigned, so an edit cannot put a customer (or a
+    // stale name) where a create could not. Clearing it falls back to the
+    // editor, matching what intake does with a blank field.
+    const next = await resolveSalesPerson(patch.salesPerson, { fallbackActor: actor });
+    order.salesPerson = next.salesPerson;
+    order.salesPersonName = next.salesPersonName;
+  }
   if (patch.stockStatus !== undefined) order.stockStatus = patch.stockStatus;
   if (patch.remarks !== undefined) order.remarks = patch.remarks;
 

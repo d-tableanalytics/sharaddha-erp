@@ -118,6 +118,8 @@ export const PERMISSIONS = {
   VIEW_WORK_QUEUE: "view_work_queue",
   CREATE_WORK_QUEUE_TASK: "create_work_queue_task",
   ASSIGN_WORK_QUEUE_TASK: "assign_work_queue_task",
+  /** The PC key: work and complete a task assigned to somebody else. */
+  ACT_ON_BEHALF_WORK_QUEUE: "act_on_behalf_work_queue",
   EDIT_WORK_QUEUE_TASK: "edit_work_queue_task",
   COMPLETE_WORK_QUEUE_TASK: "complete_work_queue_task",
   MANAGE_WORK_QUEUE: "manage_work_queue",
@@ -184,7 +186,8 @@ const PORTAL_BASICS = [
 const WORK_QUEUE_DOER = [
   PERMISSIONS.VIEW_WORK_QUEUE,
   PERMISSIONS.CREATE_WORK_QUEUE_TASK,
-  PERMISSIONS.ASSIGN_WORK_QUEUE_TASK,
+  // ASSIGN_WORK_QUEUE_TASK is deliberately absent - it belongs to PC alone now.
+  // See the long note in backend/config/permissions.js.
   PERMISSIONS.EDIT_WORK_QUEUE_TASK,
   PERMISSIONS.COMPLETE_WORK_QUEUE_TASK,
   PERMISSIONS.MANAGE_WORK_QUEUE,
@@ -204,6 +207,15 @@ export const FALLBACK_ROLE_PERMISSIONS = {
   "Super Admin": ["*"],
   Admin: ["*"],
   HR: [...PORTAL_BASICS, PERMISSIONS.ADMINISTER_HRMS],
+  /** The Process Coordinator. MIRRORS backend/config/permissions.js. */
+  PC: [
+    ...PORTAL_BASICS,
+    ...WORK_QUEUE_DOER,
+    PERMISSIONS.ASSIGN_WORK_QUEUE_TASK,
+    PERMISSIONS.ACT_ON_BEHALF_WORK_QUEUE,
+    PERMISSIONS.VIEW_O2D,
+    PERMISSIONS.WORK_O2D_STAGE,
+  ],
   Billing: [
     ...PORTAL_BASICS,
     PERMISSIONS.VIEW_O2D,
@@ -579,7 +591,7 @@ export const canManageAccount = (user, account) =>
 const FULL_ACCESS_ROLES = ["Super Admin", "Admin"];
 const BUILT_IN_ROLES = [
   "Super Admin", "Admin", "Sales", "Inventory Manager", "Warehouse User", "Management",
-  "Import Team", "HR", "Billing", "Accounts", "Billing Head", "Customer",
+  "Import Team", "HR", "PC", "Billing", "Accounts", "Billing Head", "Customer",
 ];
 
 export const assignableRolesFor = (user, extraRoles = []) => {

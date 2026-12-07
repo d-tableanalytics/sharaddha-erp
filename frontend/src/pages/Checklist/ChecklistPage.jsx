@@ -51,6 +51,7 @@ import { PageHeader } from '../../components/common/PageHeader';
 import { Button } from '../../components/ui/Button';
 import { StatTile } from '../../components/workqueue/StatTile';
 import { usePermissions } from '../../hooks/usePermissions';
+import { employeeAccountsOnly } from '../../utils/employeeAccounts';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -110,10 +111,17 @@ export function ChecklistPage() {
    *
    * So actions ask the matrix now, and `admin` keeps the scope question it was
    * always really answering.
+   *
+   * THE PC IS IN THE SAME SCOPE. It can work and finish anybody's occurrence
+   * and decide who a routine belongs to, so a screen that listed only its own
+   * rows would be useless to it. The server widened the identical predicate
+   * (`seesWholeQueue` in checklist.controller.js), so the two still agree.
    */
-  const admin = isManager(user);
-
   const { can } = usePermissions();
+  const admin = isManager(user)
+    || can('work_queue', 'on_behalf', 'edit')
+    || can('work_queue', 'assignment', 'edit');
+
   const canCreate = can('work_queue', 'checklist', 'create');
   const canEdit = can('work_queue', 'checklist', 'edit');
   const canStopRoutine = can('work_queue', 'checklist', 'delete');
@@ -290,7 +298,10 @@ export function ChecklistPage() {
 
         if (admin) {
           const u = await checklistApi.getUsers();
-          setUsers(u || []);
+          // The endpoint returns employees only now; filtered again here so a
+          // cached response from before the fix cannot put a customer in a
+          // picker. See utils/employeeAccounts.js.
+          setUsers(employeeAccountsOnly(u || []));
         }
       } catch (err) {
         console.error('Init error:', err);
@@ -799,6 +810,7 @@ export function ChecklistPage() {
           onClose={() => setEditModal(null)}
           routine={editModal}
           users={users}
+          canAssign={canReassign}
           onSuccess={() => { loadRoutines(); setEditModal(null); }}
         />
       )}
@@ -807,7 +819,7 @@ export function ChecklistPage() {
         isOpen={createDrawer}
         onClose={() => setCreateDrawer(false)}
         users={users}
-        isAdmin={admin}
+        canAssign={canReassign}
         currentUser={user}
         onSuccess={handleSuccess}
       />
