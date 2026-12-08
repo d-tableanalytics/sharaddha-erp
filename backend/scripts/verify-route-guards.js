@@ -79,6 +79,20 @@ const WRITE_METHODS = new Set(['post', 'put', 'patch', 'delete']);
 const ALLOWED = new Map([
   ['modules/o2d/o2d.routes.js POST /webhooks/zoho', 'HMAC over the raw body; Zoho holds no JWT'],
   ['modules/auth/auth.routes.js POST /login', 'establishes the session'],
+  /*
+   * EMAIL ONE-TIME-CODE SIGN-IN. The same exception `/login` has, for the same
+   * reason: these are the routes a person uses to GET a session, so there is no
+   * session to read a permission from. Gating them on anything would make the
+   * portal unreachable.
+   *
+   * Not unprotected, though — authenticated differently, which is the bar this
+   * allowlist sets. `/otp/request` proves possession of the mailbox (the code
+   * goes to the stored address and nowhere else) and `/otp/verify` proves
+   * possession of the code; both carry their own rate limiter, and the server
+   * owns every timing (see utils/loginOtp.js).
+   */
+  ['modules/auth/auth.routes.js POST /otp/request', 'pre-authentication; sends the code to the stored address, rate limited'],
+  ['modules/auth/auth.routes.js POST /otp/verify', 'pre-authentication; establishes the session, rate limited'],
   ['modules/auth/auth.routes.js POST /register', 'establishes the session'],
   ['modules/auth/auth.routes.js POST /forgot-password', 'pre-authentication'],
   ['modules/auth/auth.routes.js POST /reset-password', 'pre-authentication, carries its own token'],
