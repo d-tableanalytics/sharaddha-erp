@@ -77,9 +77,23 @@ before(async () => {
 });
 after(async () => { await stopTestMongo(); });
 
+/**
+ * The Process Coordinator.
+ *
+ * Handing an FMS stage to a named person is `assign_o2d_stage` — the PC's key
+ * alone, not the doer's (see `assertMayAssign`). Almost every test in this file
+ * needs an assignment to EXIST so it can check what the mirror does next, and
+ * none of them is about who made it, so one PC is created per test and used as
+ * the actor on every assign/unassign below. Who may assign is proved in
+ * `pc-fms-authority.test.js`, and twice here — the two tests that name a doer
+ * as the actor on purpose.
+ */
+let pc;
+
 beforeEach(async () => {
   await clearCollections();
   await seedO2dStages();
+  pc = await account('PC');
 });
 
 let seq = 0;
@@ -163,7 +177,7 @@ describe('which surface a stage is mirrored onto', () => {
     const order = await orderAtStage3(billing);
 
     const checklistSide = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
     assert.equal(checklistSide.mirrorKind, MIRROR_KIND.CHECKLIST);
     assert.ok(checklistSide.stage.checklistOccurrenceId);
@@ -171,7 +185,7 @@ describe('which surface a stage is mirrored onto', () => {
     assert.equal(checklistSide.delegation, null);
 
     const delegationSide = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
     assert.equal(delegationSide.mirrorKind, MIRROR_KIND.DELEGATION);
     assert.ok(delegationSide.stage.delegationId);
@@ -191,7 +205,7 @@ describe('assigning a stage to a person', () => {
     const order = await orderAtStage4(billing);
 
     const { stage, delegation } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
 
     assert.equal(String(stage.assignedTo), String(billing._id));
@@ -215,7 +229,7 @@ describe('assigning a stage to a person', () => {
     const order = await orderAtStage3(billing);
 
     const { stage, mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
 
     assert.equal(String(stage.checklistOccurrenceId), String(mirror._id));
@@ -248,20 +262,33 @@ describe('assigning a stage to a person', () => {
     const order = await orderAtStage3(billing);
 
     await assert.rejects(
-      () => assignStageToUser({ orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: '652f0000000000000000ffff', actor: billing }),
+      () => assignStageToUser({ orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: '652f0000000000000000ffff', actor: pc }),
       O2dWorkflowError,
     );
   });
 
-  test('refuses somebody whose role does not work this stage', async () => {
+  /**
+   * ⚠ THIS TEST USED TO READ "refuses somebody whose role does not work this
+   * stage", and the rule it describes has been withdrawn.
+   *
+   * Assignment was gated on `canWorkStage` — the Warehouse was refused because
+   * stage 3 is Billing's. But that let BILLING re-point it, and every other FMS
+   * doer role re-point their own, which is the access the brief removes. The
+   * question is no longer "do you work this stage" but "do you schedule FMS
+   * work at all", so the Warehouse is still refused and Billing now is too.
+   */
+  test('refuses anybody but the PC — including the role that works the stage', async () => {
     const billing = await account('Billing');
     const warehouse = await account('Warehouse User');
     const order = await orderAtStage3(billing);
 
-    await assert.rejects(
-      () => assignStageToUser({ orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: billing._id, actor: warehouse }),
-      (err) => err instanceof O2dWorkflowError && err.code === 'O2D_NOT_YOUR_STAGE',
-    );
+    for (const actor of [warehouse, billing]) {
+      await assert.rejects(
+        () => assignStageToUser({ orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: billing._id, actor }),
+        (err) => err instanceof O2dWorkflowError && err.code === 'O2D_NOT_ASSIGNER',
+        `${actor.role} must not be able to assign an FMS stage`,
+      );
+    }
   });
 
   test('reassigning closes the old mirror rather than leaving two live tasks', async () => {
@@ -269,8 +296,8 @@ describe('assigning a stage to a person', () => {
     const other = await account('Billing');
     const order = await orderAtStage3(billing);
 
-    const first = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing });
-    const second = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: other._id, actor: billing });
+    const first = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc });
+    const second = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: other._id, actor: pc });
 
     assert.notEqual(String(first.delegation._id), String(second.delegation._id));
 
@@ -283,7 +310,7 @@ describe('assigning a stage to a person', () => {
     assert.equal(oldOne.status, DELEGATION_REASSIGNED_AWAY);
     assert.equal(oldOne.completedAt, null, 'a hand-off must not stamp a completion time');
     assert.equal(String(oldOne.reassignedTo), String(other._id), 'the trail says where it went');
-    assert.equal(String(oldOne.reassignedBy), String(billing._id), '…and who moved it');
+    assert.equal(String(oldOne.reassignedBy), String(pc._id), '…and the PC who moved it');
     assert.equal(oldOne.sourceStageId, null); // detached — no longer the live mirror
     assert.ok(oldOne.remarks.some((r) => /Reassigned/.test(r.text)));
 
@@ -301,8 +328,8 @@ describe('assigning a stage to a person', () => {
     const other = await account('Billing');
     const order = await orderAtStage3(billing);
 
-    const first = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing });
-    const second = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: other._id, actor: billing });
+    const first = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc });
+    const second = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: other._id, actor: pc });
 
     assert.notEqual(String(first.mirror._id), String(second.mirror._id));
 
@@ -325,9 +352,9 @@ describe('assigning a stage to a person', () => {
   test('unassigning clears the stage and closes the mirror', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
-    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing });
+    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc });
 
-    await unassignStage({ orderId: order._id, stageNumber: DELEGATION_STAGE, actor: billing });
+    await unassignStage({ orderId: order._id, stageNumber: DELEGATION_STAGE, actor: pc });
 
     const stage = await stageOf(order._id, DELEGATION_STAGE);
     assert.equal(stage.assignedTo, null);
@@ -346,9 +373,9 @@ describe('assigning a stage to a person', () => {
   test('unassigning a Checklist-mirrored stage closes the person’s occurrence and hands it back to the team', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
-    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing });
+    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc });
 
-    await unassignStage({ orderId: order._id, stageNumber: CHECKLIST_STAGE, actor: billing });
+    await unassignStage({ orderId: order._id, stageNumber: CHECKLIST_STAGE, actor: pc });
 
     const stage = await stageOf(order._id, CHECKLIST_STAGE);
     assert.equal(stage.assignedTo, null);
@@ -371,7 +398,7 @@ describe('completing the stage from Order Tracker syncs the mirror', () => {
   test('closing the real stage marks the mirror Completed', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
-    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing });
+    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc });
 
     assert.equal((await Delegation.findById(delegation._id)).status, 'Pending');
 
@@ -388,7 +415,7 @@ describe('completing the stage from Order Tracker syncs the mirror', () => {
   test('closing a Checklist-mirrored stage marks the occurrence completed', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
-    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing });
+    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc });
 
     assert.equal((await ChecklistOccurrence.findById(mirror._id)).status, 'pending');
 
@@ -416,7 +443,7 @@ describe('completing the stage from Order Tracker syncs the mirror', () => {
     });
 
     const accounts = await account('Accounts');
-    const { mirrorKind, mirror } = await assignStageToUser({ orderId: order._id, stageNumber: STAGES.RECEIVE_ADVANCE, userId: accounts._id, actor: accounts });
+    const { mirrorKind, mirror } = await assignStageToUser({ orderId: order._id, stageNumber: STAGES.RECEIVE_ADVANCE, userId: accounts._id, actor: pc });
 
     // Stage 5 wants an amount, a UTR and a date, so it mirrors onto Checklist.
     assert.equal(mirrorKind, MIRROR_KIND.CHECKLIST);
@@ -442,7 +469,7 @@ describe('completing the stage from Order Tracker syncs the mirror', () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
     // Stage 4 is LOCKED until stage 3 closes — assign it now, before it opens.
-    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: billing });
+    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: pc });
 
     const beforeUnlock = await Delegation.findById(delegation._id).lean();
     const placeholderDue = beforeUnlock.dueDate;
@@ -461,7 +488,7 @@ describe('completing the mirror runs the REAL stage completion', () => {
   test('finishing the Delegation task actually completes the O2D stage', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
-    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing });
+    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc });
 
     const result = await completeMirroredTask(delegation, { actor: billing });
 
@@ -480,7 +507,7 @@ describe('completing the mirror runs the REAL stage completion', () => {
   test('finishing the Checklist occurrence actually completes the O2D stage', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
-    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing });
+    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc });
 
     // Stage 3 requires a PI number — proving the mirror runs the REAL
     // completion means proving it enforces the real evidence rule too.
@@ -501,7 +528,7 @@ describe('completing the mirror runs the REAL stage completion', () => {
   test('a Checklist completion missing the evidence the stage requires is refused on both sides', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
-    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing });
+    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc });
 
     await assert.rejects(
       () => completeMirroredTask(mirror, { actor: billing, evidence: {} }),
@@ -522,7 +549,7 @@ describe('completing the mirror runs the REAL stage completion', () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
     // Assign stage 4 directly, while stage 3 (its predecessor) is still open.
-    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: billing });
+    const { delegation } = await assignStageToUser({ orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: pc });
 
     await assert.rejects(
       () => completeMirroredTask(delegation, { actor: billing }),
@@ -545,7 +572,7 @@ describe('completing the mirror runs the REAL stage completion', () => {
     // user — unusual, but the assignment itself is the authority being
     // tested, not whether that particular hand-off is a good idea.
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: warehouseUser._id, actor: pc,
     });
 
     const result = await completeMirroredTask(mirror, { actor: warehouseUser, evidence: { piNumber: 'PI-9002', sorReference: 'SOR-9002' } });
@@ -556,7 +583,7 @@ describe('completing the mirror runs the REAL stage completion', () => {
     const billing = await account('Billing');
     const stranger = await account('Warehouse User');
     const order = await orderAtStage3(billing);
-    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing });
+    const { mirror } = await assignStageToUser({ orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc });
 
     await assert.rejects(
       () => completeMirroredTask(mirror, { actor: stranger }),
@@ -573,9 +600,16 @@ describe('the full stack: routes → controllers → services', () => {
   test('POST /o2d/orders/:id/stages/:n/assign creates the mirror, reachable from the Delegation API', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
+    /*
+     * TWO CALLERS, ONE APP. The PC makes the assignment (`assign_o2d_stage` is
+     * theirs alone); the DOER reads their own Delegation list a moment later.
+     * A single stubbed identity could only prove one half of the round trip,
+     * and the point of this test is that the two surfaces meet.
+     */
+    let who = pc;
     const app = buildTestApp({
       mount: (a) => {
-        a.use((req, res, next) => stubProtect(billing)(req, res, next));
+        a.use((req, res, next) => stubProtect(who)(req, res, next));
         a.use('/api/v1/o2d', o2dRoutes);
         a.use('/api/v1/delegation', delegationRoutes);
       },
@@ -585,12 +619,22 @@ describe('the full stack: routes → controllers → services', () => {
       const res = await post(url, `/api/v1/o2d/orders/${order._id}/stages/${DELEGATION_STAGE}/assign`, {
         userId: String(billing._id),
       });
+      who = billing;
       assert.equal(res.status, 200);
       assert.equal(res.body.data.mirrorKind, MIRROR_KIND.DELEGATION);
       const delegationId = res.body.data.delegation._id;
 
-      // The SAME task, visible from the ordinary Delegation list endpoint.
-      const list = await get(url, `/api/v1/delegation?doerId=${String(billing._id)}`);
+      /*
+       * The SAME task, visible from the ordinary Delegation list endpoint —
+       * asked for as `myWork`, the DOER's perspective.
+       *
+       * It used to ask with no scope at all, which is the DELEGATOR's view
+       * (`filter.assignerId = me`). That passed only because the doer was also
+       * the assigner back when any FMS doer could assign; with the PC making
+       * the assignment it would now be asking "what have I handed out", which
+       * is not the question this test means.
+       */
+      const list = await get(url, '/api/v1/delegation?scope=myWork');
       assert.equal(list.status, 200);
       assert.ok(list.body.data.some((d) => d._id === delegationId));
     });
@@ -599,9 +643,12 @@ describe('the full stack: routes → controllers → services', () => {
   test('assigning an evidence stage lands it on the Checklist list instead, and says so', async () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
+    // The PC assigns, the doer then finds it on their own Checklist — see the
+    // note on the Delegation twin of this test above.
+    let who = pc;
     const app = buildTestApp({
       mount: (a) => {
-        a.use((req, res, next) => stubProtect(billing)(req, res, next));
+        a.use((req, res, next) => stubProtect(who)(req, res, next));
         a.use('/api/v1/o2d', o2dRoutes);
         a.use('/api/v1/checklist', checklistRoutes);
       },
@@ -611,6 +658,7 @@ describe('the full stack: routes → controllers → services', () => {
       const res = await post(url, `/api/v1/o2d/orders/${order._id}/stages/${CHECKLIST_STAGE}/assign`, {
         userId: String(billing._id),
       });
+      who = billing;
       assert.equal(res.status, 200);
       assert.equal(res.body.data.mirrorKind, MIRROR_KIND.CHECKLIST);
       assert.equal(res.body.data.delegation, null);
@@ -627,7 +675,7 @@ describe('the full stack: routes → controllers → services', () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -654,7 +702,7 @@ describe('the full stack: routes → controllers → services', () => {
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -693,7 +741,7 @@ describe('the full stack: routes → controllers → services', () => {
     const manager = await account('Admin');
     const order = await orderAtStage3(billing);
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -725,7 +773,7 @@ describe('the full stack: routes → controllers → services', () => {
     const manager = await account('Admin');
     const order = await orderAtStage3(billing);
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -754,7 +802,7 @@ describe('the full stack: routes → controllers → services', () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     const { delegation } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -779,7 +827,7 @@ describe('the full stack: routes → controllers → services', () => {
     const order = await orderAtStage3(billing);
     // Assign stage 4 while stage 3 is still open — completing it must fail.
     const { delegation } = await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -802,12 +850,18 @@ describe('the full stack: routes → controllers → services', () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     const { delegation } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
 
+    /*
+     * Stubbed as the PC, who is now the mirror's ASSIGNER (they made the
+     * assignment), so the delete request gets past the ownership check and
+     * reaches the rule this test is actually about: a mirrored task is not
+     * deletable from the Work Queue at all, by anybody.
+     */
     const app = buildTestApp({
       mount: (a) => {
-        a.use((req, res, next) => stubProtect(billing)(req, res, next));
+        a.use((req, res, next) => stubProtect(pc)(req, res, next));
         a.use('/api/v1/delegation', delegationRoutes);
       },
     });
@@ -825,7 +879,7 @@ describe('the full stack: routes → controllers → services', () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     const { delegation: mirrored } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
     const manual = await Delegation.create({
       taskTitle: 'Ordinary manual task',
@@ -865,7 +919,7 @@ describe('a personal assignment shows up in the assignee\'s My Tasks, regardless
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: pc,
     });
 
     const { data } = await myTasks(warehouseUser, {});
@@ -882,7 +936,7 @@ describe('a personal assignment shows up in the assignee\'s My Tasks, regardless
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: assignee._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: assignee._id, actor: pc,
     });
 
     const { data } = await myTasks(bystander, {});
@@ -917,7 +971,7 @@ describe('a personal assignment shows up in the assignee\'s My Tasks, regardless
     );
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: pc,
     });
 
     const after = await myTasks(otherBilling, {});
@@ -945,7 +999,7 @@ describe('a personal assignment shows up in the assignee\'s My Tasks, regardless
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: pc,
     });
 
     const { data } = await myTasks(superAdmin, {});
@@ -965,7 +1019,7 @@ describe('a personal assignment shows up in the assignee\'s My Tasks, regardless
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: assignee._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: assignee._id, actor: pc,
     });
 
     const { data } = await myTasks(head, { view: 'open' });
@@ -984,7 +1038,7 @@ describe('a personal assignment shows up in the assignee\'s My Tasks, regardless
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: pc,
     });
 
     // The narrowing must not have caught the assignee in its own net: they are
@@ -1002,7 +1056,7 @@ describe('a personal assignment shows up in the assignee\'s My Tasks, regardless
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: pc,
     });
 
     const { data } = await myTasks(stranger, { stageNumber: STAGES.SEND_SOR_PI });
@@ -1031,7 +1085,7 @@ describe('the assignee can complete the stage directly through Order Tracker, no
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -1067,7 +1121,7 @@ describe('the assignee can complete the stage directly through Order Tracker, no
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: billing,
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: warehouseUser._id, actor: pc,
     });
 
     const app = buildTestApp({
@@ -1122,7 +1176,7 @@ describe('an order that stops being live takes its mirrored tasks with it', () =
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
 
     const stage = await stageOf(order._id, DELEGATION_STAGE);
@@ -1150,7 +1204,7 @@ describe('an order that stops being live takes its mirrored tasks with it', () =
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
     await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
 
     const stage = await stageOf(order._id, CHECKLIST_STAGE);
@@ -1176,7 +1230,7 @@ describe('an order that stops being live takes its mirrored tasks with it', () =
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
     await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
     const stageId = (await stageOf(order._id, CHECKLIST_STAGE))._id;
     const datedBefore = new Date((await occurrenceFor(stageId)).plannedDate).getTime();
@@ -1214,7 +1268,7 @@ describe('an order that stops being live takes its mirrored tasks with it', () =
     const warehouse = await account('Warehouse User');
     const order = await orderAtStage4(billing);
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: warehouse._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: warehouse._id, actor: pc,
     });
     const stageId = (await stageOf(order._id, DELEGATION_STAGE))._id;
 
@@ -1232,7 +1286,7 @@ describe('an order that stops being live takes its mirrored tasks with it', () =
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
     const stageId = (await stageOf(order._id, DELEGATION_STAGE))._id;
 
@@ -1256,7 +1310,7 @@ describe('an order that stops being live takes its mirrored tasks with it', () =
     // Queue for a stage My Tasks refuses to show at all.
     await holdOrder({ orderId: order._id, reason: 'CUSTOMER_REQUEST', actor: billing });
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
 
     const stage = await stageOf(order._id, DELEGATION_STAGE);
@@ -1283,7 +1337,7 @@ describe('a parked task is gone from the Work Queue, and only from the personal 
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
 
     await withServer(workQueueApp(billing), async (url) => {
@@ -1304,7 +1358,7 @@ describe('a parked task is gone from the Work Queue, and only from the personal 
     const billing = await account('Billing');
     const order = await orderAtStage3(billing);
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
 
     await withServer(workQueueApp(billing), async (url) => {
@@ -1364,7 +1418,7 @@ describe('a parked task is gone from the Work Queue, and only from the personal 
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
     await holdOrder({ orderId: order._id, reason: 'STOCK_UNAVAILABLE', actor: billing });
 
@@ -1447,7 +1501,7 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
 
     // ── assigned ────────────────────────────────────────────────────────
     await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: billing._id, actor: pc,
     });
     await assertBothSay(true, { user: billing, order, stageNumber: CHECKLIST_STAGE, when: 'on assignment' });
 
@@ -1487,13 +1541,13 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
     const order = await orderAtStage4(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     await assertBothSay(true, { user: userA, order, stageNumber: DELEGATION_STAGE, when: 'A, once assigned' });
     await assertBothSay(false, { user: userB, order, stageNumber: DELEGATION_STAGE, when: 'B, before handover' });
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: pc,
     });
 
     // A keeps nothing active: the stage row is B's now, and A's old mirror was
@@ -1512,9 +1566,9 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
     const order = await orderAtStage4(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
-    await unassignStage({ orderId: order._id, stageNumber: DELEGATION_STAGE, actor: billing });
+    await unassignStage({ orderId: order._id, stageNumber: DELEGATION_STAGE, actor: pc });
 
     await assertBothSay(false, { user: userA, order, stageNumber: DELEGATION_STAGE, when: 'after unassignment' });
 
@@ -1533,7 +1587,7 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
     const order = await orderAtStage4(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     await cancelOrder(order._id, { reason: 'Customer withdrew the order' }, billing);
 
@@ -1546,7 +1600,7 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
     const order = await orderAtStage4(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     await voidOrder(order._id, { reason: 'Raised in error' }, billing);
 
@@ -1559,7 +1613,7 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
     const order = await orderAtStage4(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     await cancelOrder(order._id, { reason: 'Wrong customer' }, billing);
     await reviveOrder(order._id, { reason: 'It was the right customer after all' }, billing);
@@ -1588,7 +1642,7 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
     assert.equal(later.status, 'LOCKED', 'the fixture must really be a LOCKED stage, or this proves nothing');
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.RECEIVE_ADVANCE, userId: accounts._id, actor: superAdmin,
+      orderId: order._id, stageNumber: STAGES.RECEIVE_ADVANCE, userId: accounts._id, actor: pc,
     });
 
     await assertBothSay(false, {
@@ -1604,7 +1658,7 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
 
     await holdOrder({ orderId: order._id, reason: 'CUSTOMER_REQUEST', actor: superAdmin });
     await assignStageToUser({
-      orderId: order._id, stageNumber: STAGES.RECEIVE_ADVANCE, userId: accounts._id, actor: superAdmin,
+      orderId: order._id, stageNumber: STAGES.RECEIVE_ADVANCE, userId: accounts._id, actor: pc,
     });
     await resumeOrder({ orderId: order._id, actor: superAdmin });
 
@@ -1635,7 +1689,7 @@ describe('My Tasks and the Work Queue agree at every transition', () => {
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: assignee._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: assignee._id, actor: pc,
     });
 
     for (const [who, label] of [[bystander, 'a stranger'], [sameRoleAsOwner, 'the owning role']]) {
@@ -1721,11 +1775,11 @@ describe('reassignment does not manufacture completion credit', () => {
 
     // A holds it…
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     // …then B does…
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: pc,
     });
     // …and B is the one who finishes it.
     await completeMirroredTask(mirror, { actor: userB });
@@ -1759,10 +1813,10 @@ describe('reassignment does not manufacture completion credit', () => {
     const order = await orderAtStage3(billing);
 
     await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userA._id, actor: pc,
     });
     const { mirror } = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userB._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userB._id, actor: pc,
     });
     await completeMirroredTask(mirror, {
       actor: userB,
@@ -1788,10 +1842,10 @@ describe('reassignment does not manufacture completion credit', () => {
     const order = await orderAtStage3(billing);
 
     const first = await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userA._id, actor: pc,
     });
     await assignStageToUser({
-      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userB._id, actor: billing,
+      orderId: order._id, stageNumber: CHECKLIST_STAGE, userId: userB._id, actor: pc,
     });
 
     const old = await ChecklistOccurrence.findById(first.mirror._id).lean();
@@ -1799,7 +1853,7 @@ describe('reassignment does not manufacture completion credit', () => {
     assert.equal(old.completedDate, null, 'a hand-off must not stamp a completion date');
     assert.equal(old.reassigned, true);
     assert.equal(String(old.reassignedTo), String(userB._id));
-    assert.equal(String(old.reassignedBy), String(billing._id));
+    assert.equal(String(old.reassignedBy), String(pc._id));
     assert.equal(old.sourceStageId, null);
     // §29's soft-delete ethos: the row survives and explains itself.
     assert.ok(old.remarks.some((r) => /Reassigned/.test(r.text)));
@@ -1815,7 +1869,7 @@ describe('reassignment does not manufacture completion credit', () => {
     const billing = await account('Billing');
     const order = await orderAtStage4(billing);
     const { delegation } = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: billing._id, actor: pc,
     });
 
     await markMirrorDone(delegation._id, { actor: billing, at: ist('2026-09-14', '16:00') });
@@ -1834,10 +1888,10 @@ describe('reassignment does not manufacture completion credit', () => {
     const order = await orderAtStage4(billing);
 
     const first = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     const second = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: pc,
     });
 
     const app = (user) => buildTestApp({
@@ -1877,10 +1931,10 @@ describe('reassignment does not manufacture completion credit', () => {
     const order = await orderAtStage4(billing);
 
     const first = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: pc,
     });
     // Force the deadline into the past, which is the condition being tested.
     await Delegation.updateOne(
@@ -1911,10 +1965,10 @@ describe('reassignment does not manufacture completion credit', () => {
     const order = await orderAtStage4(billing);
 
     const first = await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userA._id, actor: pc,
     });
     await assignStageToUser({
-      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: billing,
+      orderId: order._id, stageNumber: DELEGATION_STAGE, userId: userB._id, actor: pc,
     });
 
     const app = buildTestApp({

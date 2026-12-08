@@ -86,6 +86,17 @@ const canWork = authorize(PERMISSIONS.WORK_O2D_STAGE);
 const canHold = authorize(PERMISSIONS.HOLD_O2D);
 const canExit = authorize(PERMISSIONS.EXIT_O2D);
 const canOverride = authorize(PERMISSIONS.OVERRIDE_O2D);
+/**
+ * Deciding WHO does a stage — the Process Coordinator's key, and nobody
+ * else's.
+ *
+ * This was `canWork`, i.e. WORK_O2D_STAGE, reasoned as "the assign button is
+ * scoped to whoever could complete the stage themselves". Every FMS doer role
+ * holds that key, so Billing, Accounts, Billing Head, Sales and the Warehouse
+ * could each re-point anybody's stage and, with it, the Checklist or Delegation
+ * task mirrored off it. Scheduling is not doing; it has its own key now.
+ */
+const canAssign = authorize(PERMISSIONS.ASSIGN_O2D_STAGE);
 // Its own permission, not VIEW_O2D. Seeing the orders you work is a different
 // thing from seeing how fast each team closes them: the second is a management
 // view, and several roles that need the first should not have the second.
@@ -211,20 +222,24 @@ router.post(
 /**
  * Hand a stage to one named person — §"link O2D tasks to the Work Queue".
  *
- * `canWork` (not `canView`): the assign button is scoped to whoever could
- * complete the stage themselves. The service re-checks by ROLE against the
- * live stage master (§37), the same way `complete` does — this route guard is
- * the coarse gate, not the whole answer.
+ * `canAssign`, NOT `canWork`: only the PC schedules FMS work. The service
+ * re-asserts the same key (`assertMayAssign`), so the restriction holds for
+ * any future caller that reaches the service without passing this router.
+ *
+ * Unassign carries the SAME guard as assign, deliberately. Taking a stage off
+ * somebody is the first half of a reassignment — if it were any cheaper, a
+ * non-PC could unassign and let the stage fall back to the role queue, which
+ * is re-pointing the work by another route.
  */
 router.post(
   '/orders/:id/stages/:stageNumber/assign',
-  canWork,
+  canAssign,
   validate({ body: assignStageSchema }),
   controller.assignStage,
 );
 router.delete(
   '/orders/:id/stages/:stageNumber/assign',
-  canWork,
+  canAssign,
   controller.unassignStageHandler,
 );
 

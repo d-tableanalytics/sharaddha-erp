@@ -213,7 +213,8 @@ describe('reopening a stage', () => {
       email, password: 'x'.repeat(12), user: name, role, status: 'Active',
     });
     const assignee = await person('rw@example.com', 'Rework Person', 'Billing');
-    const lead = await person('lead@example.com', 'Billing Lead', 'Billing');
+    // Deciding who does an FMS stage is the PC's key, not the Billing lead's.
+    const lead = await person('lead@example.com', 'Process Coordinator', 'PC');
     const boss = await person('boss@example.com', 'The Manager', 'Management');
 
     // Stage 4 routes to Delegation (no required fields); assign it, then finish it.

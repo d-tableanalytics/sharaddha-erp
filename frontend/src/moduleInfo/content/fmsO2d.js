@@ -169,7 +169,7 @@ export default [
       },
       {
         "title": "Assign a stage to a person",
-        "detail": "Hands the stage to one named person; it appears in their Work Queue."
+        "detail": "Hands the stage to one named person; it appears in their Work Queue (Checklist, or Delegation for a decision stage). Only a Process Coordinator can assign, reassign or unassign an FMS stage."
       },
       {
         "title": "Hold & Resume",
@@ -277,8 +277,20 @@ export default [
         "verified": true
       },
       {
-        "title": "Complete, assign, raise invoice",
-        "detail": "Needs 'Work O2D Stage' (Sales, Billing, Accounts, Billing Head, Warehouse User). The server also checks your role against the stage owner.",
+        "title": "Complete a stage, raise invoice",
+        "detail": "Needs 'Work O2D Stage' (Sales, Billing, Accounts, Billing Head, Warehouse User). The server also checks your role against the stage owner, or that the stage is assigned to you.",
+        "kind": "permission",
+        "verified": true
+      },
+      {
+        "title": "Assign or reassign a stage",
+        "detail": "Needs 'FMS Task Assignment' — the PC role (and admins). Deciding who does the work was separated from doing it, so a Billing or Accounts user can complete a stage but not re-point one.",
+        "kind": "permission",
+        "verified": true
+      },
+      {
+        "title": "Work somebody else's stage",
+        "detail": "Needs 'Act on Behalf of Assignee' — the PC role (and admins). Every evidence and ordering rule still applies, and the audit log records both the assigned employee and the PC.",
         "kind": "permission",
         "verified": true
       },

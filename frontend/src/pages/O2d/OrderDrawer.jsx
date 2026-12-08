@@ -71,6 +71,17 @@ export function OrderDrawer({ orderId, onClose, onChanged }) {
   const [assigningStage, setAssigningStage] = useState(null);
 
   const canWork = hasPermission(user, PERMISSIONS.WORK_O2D_STAGE);
+  /**
+   * Deciding WHO works a stage — the Process Coordinator's key, and no longer
+   * a side effect of being able to work it yourself. See the note on the
+   * assign control in `o2dShared.jsx`.
+   *
+   * Deliberately NOT narrowed by the order's status: the backend allows a
+   * stage on a parked order to be assigned (somebody lining up who picks it
+   * back up when it resumes) and births the mirrored task held, so hiding the
+   * control here would withhold a case the server supports.
+   */
+  const canAssign = hasPermission(user, PERMISSIONS.ASSIGN_O2D_STAGE);
   const canHold = hasPermission(user, PERMISSIONS.HOLD_O2D);
   const canExit = hasPermission(user, PERMISSIONS.EXIT_O2D);
   const canOverride = hasPermission(user, PERMISSIONS.OVERRIDE_O2D);
@@ -151,9 +162,9 @@ export function OrderDrawer({ orderId, onClose, onChanged }) {
    * roster the Delegation screen's own assignee picker already uses.
    */
   useEffect(() => {
-    if (!canWork || assignableUsers) return;
+    if (!canAssign || assignableUsers) return;
     delegationService.getUsers().then(setAssignableUsers).catch(() => setAssignableUsers([]));
-  }, [canWork, assignableUsers]);
+  }, [canAssign, assignableUsers]);
 
   // Loaded lazily: most people open the drawer to see progress, and fetching
   // three tabs' worth of data for every click is three requests wasted.
@@ -533,6 +544,7 @@ export function OrderDrawer({ orderId, onClose, onChanged }) {
                 onAssign={assignStage}
                 onUnassign={unassignStage}
                 assigningStage={assigningStage}
+                canAssign={canAssign}
                 documents={documents}
                 onOpenDocument={openDocument}
                 onReopen={

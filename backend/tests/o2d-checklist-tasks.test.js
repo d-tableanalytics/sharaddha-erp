@@ -141,7 +141,10 @@ describe('every active stage has its task, created and closed by the workflow', 
     assert.equal(s4.checklistOccurrenceId, null);
     assert.equal(s4.delegationId, null);
 
-    await assignStageToUser({ orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: billing });
+    // A PC makes the assignment: `assign_o2d_stage` is theirs alone now.
+    await assignStageToUser({
+      orderId: order._id, stageNumber: STAGES.ADVANCE_DECISION, userId: billing._id, actor: await account('PC'),
+    });
     assert.ok((await stageOf(order._id, STAGES.ADVANCE_DECISION)).delegationId, 'named → Delegation, as before');
   });
 
@@ -233,7 +236,9 @@ describe('the Checklist shows each person what O2D My Tasks shows them', () => {
     const order = await newOrder(await account('Sales'));
     await closeStage({ orderId: order._id, stageNumber: STAGES.SUBMIT_PO_TO_BILLING, actor: billing1 });
 
-    await assignStageToUser({ orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: billing1._id, actor: billing1 });
+    await assignStageToUser({
+      orderId: order._id, stageNumber: STAGES.SEND_SOR_PI, userId: billing1._id, actor: await account('PC'),
+    });
 
     for (const [user, expected] of [[billing1, true], [billing2, false], [head, true], [admin, true]]) {
       await withServer(app(user), async (url) => {

@@ -26,7 +26,8 @@
 import { O2dOrder } from '../../models/o2d/O2dOrder.js';
 import { O2dOrderStage } from '../../models/o2d/O2dOrderStage.js';
 import User from '../../models/User.js';
-import { isSuperAdmin } from '../../middlewares/rbac.js';
+import { hasPermission, isSuperAdmin } from '../../middlewares/rbac.js';
+import { PERMISSIONS } from '../../config/permissions.js';
 import { recordAudit } from '../../utils/auditLog.js';
 import { O2dWorkflowError, completeStage } from './stage.engine.js';
 import { canWorkStage } from './task.service.js';
@@ -43,19 +44,29 @@ import {
 } from '../../shared/constants/o2d.js';
 
 /**
- * May `actor` hand this stage to somebody else?
+ * May `actor` decide who does this stage?
  *
- * The same people who could complete it themselves, today, by role — assigning
- * it to a named person is a narrower act than completing it, so nobody without
- * a completion permission gains one by way of the assign button. Super Admin,
- * as everywhere else in O2D, is unrestricted.
+ * ONE KEY, AND IT IS NOT A STAGE QUESTION. This used to be `canWorkStage` —
+ * "the same people who could complete it themselves" — which made the assign
+ * button a free rider on the doer's key: every FMS role holds WORK_O2D_STAGE,
+ * so Billing could re-point Accounts' stage, and with it the Checklist task
+ * mirrored off that stage. The brief reserves scheduling for the Process
+ * Coordinator, so it asks the permission layer, not the stage master.
+ *
+ * `stageNumber` is no longer consulted and is kept in the signature only
+ * because both callers have it to hand and a future per-stage rule would want
+ * it; it is deliberately NOT used to widen the answer.
+ *
+ * Super Admin is unrestricted here as everywhere else in O2D — `hasPermission`
+ * already answers true on the wildcard, and the explicit check is kept for
+ * readability.
  */
-async function assertMayAssign(actor, stageNumber) {
+async function assertMayAssign(actor, stageNumber) { // eslint-disable-line no-unused-vars
   if (isSuperAdmin(actor)) return;
-  if (await canWorkStage(actor, stageNumber)) return;
+  if (hasPermission(actor, PERMISSIONS.ASSIGN_O2D_STAGE)) return;
   throw new O2dWorkflowError(
-    `You do not work this stage, so you cannot hand it to somebody else.`,
-    { status: 403, code: 'O2D_NOT_YOUR_STAGE' },
+    'Only a Process Coordinator can decide who works an FMS stage.',
+    { status: 403, code: 'O2D_NOT_ASSIGNER' },
   );
 }
 

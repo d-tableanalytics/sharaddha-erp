@@ -145,6 +145,17 @@ export function StageTimeline({
   onAssign,
   onUnassign,
   assigningStage,
+  /**
+   * May this viewer decide WHO does a stage?
+   *
+   * Its own prop rather than a corner of `actionableStages`, because the two
+   * answer different questions now: `actionableStages` is "which stages may I
+   * complete" (the stage master's answer, per role), and this is "may I
+   * schedule FMS work at all" (`assign_o2d_stage`, the PC's key). Defaulting
+   * to false keeps every other caller of this component — the Stages board,
+   * the task screens — unchanged, since none of them pass assign handlers.
+   */
+  canAssign = false,
   onReopen,
   documents = [],
   onOpenDocument,
@@ -344,13 +355,22 @@ export function StageTimeline({
                 )}
 
                 {/*
-                  The assign control sits on the same row `canAct` governs —
-                  whoever can complete a stage themselves is exactly who may
-                  hand it to somebody else, per `assertMayAssign` on the
-                  backend. A LOCKED future stage cannot be pre-assigned from
-                  here yet, only the stage currently open for work.
+                  ⚠ `canAssign`, NOT `canAct`.
+                
+                  This used to read `canAct` — "whoever can complete a stage is
+                  exactly who may hand it to somebody else" — which is the rule
+                  the backend has stopped applying: deciding who does the work
+                  is the Process Coordinator's, and every FMS doer role holds
+                  the completion key. Leaving it on `canAct` would draw a
+                  control for Billing and Accounts that the server answers 403
+                  to, which is a worse failure than not drawing it.
+
+                  `isCurrent` still applies: a LOCKED future stage cannot be
+                  pre-assigned from here, only the stage currently open for
+                  work. That is a property of the row, not of the viewer, so it
+                  stays separate from the permission.
                 */}
-                {canAct && onAssign && Array.isArray(assignableUsers) && (
+                {canAssign && isCurrent && active && onAssign && Array.isArray(assignableUsers) && (
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
                     <span className="text-slate-400">
                       {stage.assignedTo ? "Reassign to" : "Assign to"}
@@ -374,7 +394,7 @@ export function StageTimeline({
                   </label>
                 )}
 
-                {canAct && stage.assignedTo && onUnassign && (
+                {canAssign && active && stage.assignedTo && onUnassign && (
                   <button
                     type="button"
                     onClick={() => onUnassign(stage)}

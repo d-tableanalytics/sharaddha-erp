@@ -37,7 +37,8 @@
 import { O2dOrderStage } from '../../models/o2d/O2dOrderStage.js';
 import { O2dOrder } from '../../models/o2d/O2dOrder.js';
 import { O2dStageMaster } from '../../models/o2d/O2dStageMaster.js';
-import { isSuperAdmin } from '../../middlewares/rbac.js';
+import { hasPermission, isSuperAdmin } from '../../middlewares/rbac.js';
+import { PERMISSIONS } from '../../config/permissions.js';
 import {
   STAGE_STATUS, TERMINAL_STAGE_STATUSES, ORDER_STATUS,
   STAGE_DISPLAY_STATUS, displayStatusFor,
@@ -86,14 +87,35 @@ export async function roleStageMap(role) {
 }
 
 /**
+ * May this caller work a stage that belongs to somebody else?
+ *
+ * The Process Coordinator's key (`act_on_behalf_o2d`, with the Work Queue's
+ * own on-behalf key admitting — see config/moduleRegistry.js). Exported
+ * because three places need the SAME answer and must not each form their own:
+ * what shows up in My Tasks, what carries a Complete button, and what the
+ * engine accepts.
+ *
+ * It widens WHOSE stage, never WHAT may be done to it. Nothing downstream of
+ * this function is relaxed: the ordering checks, the required evidence fields
+ * and the SLA consequences all run exactly as they do for the assignee.
+ */
+export const canActOnBehalf = (user) => hasPermission(user, PERMISSIONS.ACT_ON_BEHALF_O2D);
+
+/**
  * The stages this caller should see.
  *
  * A Super Admin holds the wildcard and sees everything — the same rule every
  * other permission check in the portal follows, rather than a special case that
  * would leave the most privileged account with an empty task list.
+ *
+ * A PC sees everything for a different reason that reaches the same place:
+ * they cannot finish a colleague's stage without being able to FIND it, and
+ * the PC role is named by no stage master at all, so a role-derived list would
+ * be empty. They still hold no admin key — this widens one screen's rows, not
+ * the trash bin, the masters or the analytics.
  */
 async function visibilityFilter(user) {
-  if (isSuperAdmin(user)) {
+  if (isSuperAdmin(user) || canActOnBehalf(user)) {
     /**
      * ⚠ `actionable: null` used to answer here, and it broke a real screen.
      *
@@ -420,9 +442,20 @@ export async function myTaskCounts(user) {
  */
 export async function canWorkStage(user, stageNumber, { assignedTo } = {}) {
   if (isSuperAdmin(user)) return true;
+  /*
+   * The PC's door, and the THIRD one — alongside "my role closes this stage"
+   * and "this instance was handed to me personally".
+   *
+   * Placed here rather than in each caller on purpose: `assertCanWork` (Order
+   * Tracker's Complete button), `assertMayCompleteMirroredStage` (the Checklist
+   * / Delegation task) and `myTasks`'s `actionable` flag all come through this
+   * one function, so the PC cannot end up able to complete a stage from one
+   * surface and refused on another.
+   */
+  if (canActOnBehalf(user)) return true;
   if (assignedTo && user?._id && String(assignedTo) === String(user._id)) return true;
   const { actionable } = await roleStageMap(user?.role);
   return actionable.includes(Number(stageNumber));
 }
 
-export default { myTasks, myTaskCounts, canWorkStage, roleStageMap };
+export default { myTasks, myTaskCounts, canWorkStage, canActOnBehalf, roleStageMap };

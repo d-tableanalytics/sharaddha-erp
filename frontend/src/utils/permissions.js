@@ -109,6 +109,16 @@ export const PERMISSIONS = {
   EXIT_O2D: "exit_o2d",
   VIEW_O2D_ANALYTICS: "view_o2d_analytics",
   MANAGE_O2D_MASTERS: "manage_o2d_masters",
+  /**
+   * The Process Coordinator's two FMS keys. MIRRORS backend/config/permissions.js,
+   * where the reasoning for each is written out.
+   *
+   *   ASSIGN_O2D_STAGE   decide who works a stage. PC alone — it was
+   *                      `work_o2d_stage`, which every FMS doer role holds.
+   *   ACT_ON_BEHALF_O2D  work a stage assigned to somebody else.
+   */
+  ASSIGN_O2D_STAGE: "assign_o2d_stage",
+  ACT_ON_BEHALF_O2D: "act_on_behalf_o2d",
 
   // Change the price schedule. MIRRORS backend/config/permissions.js.
   MANAGE_PRICING: "manage_pricing",
@@ -215,6 +225,8 @@ export const FALLBACK_ROLE_PERMISSIONS = {
     PERMISSIONS.ACT_ON_BEHALF_WORK_QUEUE,
     PERMISSIONS.VIEW_O2D,
     PERMISSIONS.WORK_O2D_STAGE,
+    PERMISSIONS.ASSIGN_O2D_STAGE,
+    PERMISSIONS.ACT_ON_BEHALF_O2D,
   ],
   Billing: [
     ...PORTAL_BASICS,

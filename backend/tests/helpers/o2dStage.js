@@ -82,6 +82,26 @@ async function ensureDocument(orderId, docType, stageNumber) {
 export async function closeStage({
   orderId, stageNumber, actor = null, now = new Date(), evidence = {}, ...rest
 }) {
+  return completeStage({
+    orderId,
+    stageNumber,
+    actor,
+    now,
+    evidence: await evidenceFor(orderId, stageNumber, { now, overrides: evidence }),
+    ...rest,
+  });
+}
+
+/**
+ * The evidence payload a stage requires, filled in — and the documents it
+ * requires, put on file — WITHOUT completing anything.
+ *
+ * Split out of `closeStage` for the callers that do not go through
+ * `completeStage` directly: completing a stage from its mirrored Work Queue
+ * task runs the same validation from the other end, and those tests are about
+ * who may press the button, not about the form.
+ */
+export async function evidenceFor(orderId, stageNumber, { now = new Date(), overrides = {} } = {}) {
   const generated = {};
 
   for (const field of fieldsForStage(stageNumber)) {
@@ -93,14 +113,7 @@ export async function closeStage({
     generated[field.key] = sampleFor(field, now);
   }
 
-  return completeStage({
-    orderId,
-    stageNumber,
-    actor,
-    now,
-    evidence: { ...generated, ...evidence },
-    ...rest,
-  });
+  return { ...generated, ...overrides };
 }
 
-export default { closeStage };
+export default { closeStage, evidenceFor };

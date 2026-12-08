@@ -358,6 +358,23 @@ export async function completeStage({
   // (§34) is only worth recording if it is the one that was actually there.
   const priorStatus = stage.status;
 
+  /**
+   * WHOSE WORK THIS WAS, as distinct from who recorded it.
+   *
+   * A Process Coordinator may complete a stage assigned to somebody else
+   * (`canActOnBehalf` in task.service.js). `completedBy` below then says PC,
+   * and without these three fields the trail would say nothing at all about
+   * the employee the work actually belonged to — which is precisely what the
+   * brief asks the audit log to capture.
+   *
+   * `assignedTo` is NOT cleared by a completion, so it is still readable after
+   * the writes below; it is captured here anyway so the two records (the stage
+   * event and the audit row) cannot disagree.
+   */
+  const assignedToId = stage.assignedTo ? String(stage.assignedTo) : null;
+  const assignedToName = stage.assignedToName ?? null;
+  const onBehalf = Boolean(assignedToId && actor?._id && assignedToId !== String(actor._id));
+
   stage.actualCompletion = done;
   // The two differ only on a back-fill, which is exactly what §33 wants to see.
   stage.recordedAt = now;
@@ -384,6 +401,10 @@ export async function completeStage({
         // overwrites the row's evidence cannot erase what this close recorded.
         evidence: checkedEvidence ?? null,
         remarks: remarks || null,
+        // Who owed the work, alongside the `actor` who recorded it.
+        assignedTo: assignedToId,
+        assignedToName,
+        onBehalf,
       },
     },
   );
@@ -434,12 +455,21 @@ export async function completeStage({
     actor,
     blocker && override ? O2D_AUDIT_ACTIONS.STAGE_OVERRIDDEN : O2D_AUDIT_ACTIONS.STAGE_COMPLETED,
     `${stage.stageName} completed on ${order.poNumber}`
+      // Spelled into the human-readable remark as well as the meta: the audit
+      // list shows this line, and "completed by the PC" is the fact a reviewer
+      // is scanning for.
+      + (onBehalf ? ` on behalf of ${assignedToName ?? 'the assigned employee'}` : '')
       + (late > 0 ? ` — ${late} working minute(s) late` : '')
       + (blocker && override ? ` — OUT OF ORDER: ${overrideReason.trim()}` : ''),
     {
       orderId: String(order._id),
       poNumber: order.poNumber,
       stageNumber,
+      assignedTo: assignedToId,
+      assignedToName,
+      onBehalf,
+      completedBy: actor?._id ? String(actor._id) : null,
+      completedByName: actor?.user ?? actor?.email ?? null,
       // Old and new value, as §34 asks for.
       from: priorStatus,
       to: stage.status,

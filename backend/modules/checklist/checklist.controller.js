@@ -18,7 +18,7 @@ import User from '../../models/User.js';
 import { WorkQueueSeen } from '../../models/WorkQueueSeen.js';
 import { isSuperAdmin, hasPermission, can, PERMISSIONS } from '../../middlewares/rbac.js';
 import { completeMirroredTask } from '../o2d/o2dDelegationSync.service.js';
-import { roleStageMap } from '../o2d/task.service.js';
+import { roleStageMap, canActOnBehalf as canActOnBehalfO2d } from '../o2d/task.service.js';
 import { startOfOfficeDay, endOfOfficeDay, officeDaySchedule, officeDayKey } from '../../utils/officeDay.js';
 import {
   resolveBuddyChain, resolveActiveAssignee, sameChain, splitName, assignmentEvent, runBuddySweep, BuddyChainError,
@@ -107,7 +107,18 @@ const seesWholeQueue = (user) => isManager(user) || canActOnBehalf(user);
 async function o2dAbilityFor(user) {
   const works = hasPermission(user, PERMISSIONS.VIEW_O2D) && hasPermission(user, PERMISSIONS.WORK_O2D_STAGE);
   if (!works) return { works: false, all: false, actionable: [], supervising: [] };
-  if (isSuperAdmin(user)) return { works: true, all: true, actionable: [], supervising: [] };
+  /*
+   * A Super Admin, or a Process Coordinator.
+   *
+   * `canActOnBehalf` is O2D's own answer (modules/o2d/task.service.js) rather
+   * than a second copy of the question here, for the same reason the stage
+   * numbers are read from the live master: the Complete button this flag draws
+   * must agree with what `completeStage` will actually accept, or the PC gets
+   * a button that 403s.
+   */
+  if (isSuperAdmin(user) || canActOnBehalfO2d(user)) {
+    return { works: true, all: true, actionable: [], supervising: [] };
+  }
   const { actionable, supervising } = await roleStageMap(user?.role);
   return { works: true, all: false, actionable, supervising };
 }
