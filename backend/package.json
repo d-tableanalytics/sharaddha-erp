@@ -7,8 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test --test-reporter=spec \"tests/**/*.test.js\"",
-    "test:watch": "node --test --watch \"tests/**/*.test.js\"",
+    "test": "node --test --experimental-test-module-mocks --test-concurrency=1 --test-reporter=spec \"tests/**/*.test.js\"",
+    "test:watch": "node --test --experimental-test-module-mocks --test-concurrency=1 --watch \"tests/**/*.test.js\"",
     "verify:rbac": "node scripts/verify-rbac.js",
     "verify:view-only": "node scripts/verify-view-only.js",
     "verify:guards": "node scripts/verify-route-guards.js",
