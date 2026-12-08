@@ -578,6 +578,13 @@ describe('Production database safety', () => {
     assert.doesNotThrow(() => assertSafeMongoUri(atlas, { env: { DB_ALLOW_REMOTE: 'true' } }));
   });
 
+  test('production connects to its remote cluster without an opt-in', () => {
+    // The deployed .env is not the repository's, and a deploy never writes it.
+    // If this ever throws again, every route on the live server answers 502.
+    const atlas = 'mongodb+srv://user:secret@cluster0.mongodb.net/erp';
+    assert.doesNotThrow(() => assertSafeMongoUri(atlas, { env: { NODE_ENV: 'production' } }));
+  });
+
   test('localhost is allowed, Atlas is not local', () => {
     assert.equal(isLocalMongoUri('mongodb://127.0.0.1:27017/erp'), true);
     assert.equal(isLocalMongoUri('mongodb://localhost:27017/erp'), true);
