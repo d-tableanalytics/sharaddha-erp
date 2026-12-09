@@ -40,6 +40,29 @@ const approvalStepSchema = new Schema(
     decision: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
     decidedAt: { type: Date, default: null },
     comment: { type: String, default: null, maxlength: 500 },
+
+    /**
+     * WHO ACTUALLY DECIDED — which is not always `approverEmployeeId`.
+     *
+     * That field is who the request was ROUTED TO: the employee's reporting
+     * manager, resolved when the request was filed. It is the expectation, not
+     * the event.
+     *
+     * An HR or Super Admin approver holding `leave:approve:org` may decide any
+     * request, and routinely does when a manager is away. Before these two
+     * fields the decision was stamped onto the manager's step and nothing
+     * recorded the override, so the request displayed the MANAGER'S NAME
+     * against a decision the manager never made. The only honest record was
+     * the AuditLog row, which the leave screens do not read.
+     *
+     * Null on a step that has not been decided, and on steps decided before
+     * this field existed — absent, rather than a wrong name presented as
+     * right. The name is snapshotted alongside the id for the same reason
+     * `approverName` is: the record must still read correctly after the
+     * approver leaves.
+     */
+    decidedBy: { type: Schema.Types.ObjectId, default: null },
+    decidedByName: { type: String, default: '' },
   },
   { _id: false },
 );

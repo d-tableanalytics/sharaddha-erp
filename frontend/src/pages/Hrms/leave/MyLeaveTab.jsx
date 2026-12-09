@@ -7,7 +7,7 @@ import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { ConfirmationDialog } from "../../../components/ui/ConfirmationDialog";
 import { ApplyLeaveDrawer } from "./ApplyLeaveDrawer";
-import { LeaveStatusBadge, LeaveRange, LeaveDuration, LeaveTypeChip } from "./leaveShared";
+import { LeaveStatusBadge, LeaveDecidedBy, LeaveRange, LeaveDuration, LeaveTypeChip } from "./leaveShared";
 import { leaveApi, holidaysApi, HrmsApiError, formatDays } from "../../../services/hrms";
 
 /**
@@ -126,8 +126,16 @@ export function MyLeaveTab() {
       {
         header: "Status",
         accessorKey: "status",
-        className: "w-32",
-        cell: (row) => <LeaveStatusBadge status={row.status} />,
+        className: "w-44",
+        // The decider sits under the badge rather than in a column of its
+        // own: it is empty on every pending row, and an all-but-empty
+        // column is a column people stop reading.
+        cell: (row) => (
+          <div className="min-w-0">
+            <LeaveStatusBadge status={row.status} />
+            <LeaveDecidedBy request={row} />
+          </div>
+        ),
       },
       {
         header: "",

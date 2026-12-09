@@ -39,7 +39,7 @@ import LeaveType from '../../../models/hrms/LeaveType.js';
 import LeaveBalance, { round2 } from '../../../models/hrms/LeaveBalance.js';
 import LeaveRequest from '../../../models/hrms/LeaveRequest.js';
 import { recordAudit } from '../../../utils/auditLog.js';
-import { notify } from '../inbox/notifier.service.js';
+import { notify, resolveActionItems } from '../inbox/notifier.service.js';
 import { INBOX_TYPES } from '../../../shared/constants/inbox.js';
 import { AUDIT_ACTIONS } from '../../../shared/constants/hrms.js';
 import { hasHrmsPermission } from '../../../shared/permissions/has-permission.js';
@@ -281,6 +281,23 @@ const requestToDto = (row, { employee, type } = {}) => ({
     decision: step.decision,
     decidedAt: step.decidedAt ? new Date(step.decidedAt).toISOString() : null,
     comment: step.comment ?? null,
+    /*
+     * Who actually decided. Null on an undecided step, and on steps decided
+     * before this was recorded — the screens must show "not recorded" there
+     * rather than falling back to `approverName`, which is the expectation and
+     * would reintroduce exactly the wrong claim this field exists to correct.
+     */
+    decidedBy: step.decidedBy ? idStr(step.decidedBy) : null,
+    decidedByName: step.decidedByName || null,
+    /*
+     * True when the decision was made by somebody other than the person the
+     * request was routed to — the HR override. Derived rather than stored:
+     * it is a comparison between two fields that are both already here, and a
+     * stored copy could disagree with them.
+     */
+    decidedByOverride: Boolean(
+      step.decidedBy && idStr(step.decidedBy) !== idStr(step.approverEmployeeId),
+    ),
   })),
   createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : null,
 });
@@ -317,6 +334,22 @@ async function hydrateRequests(rows) {
  * employee with no manager is at the top of the organisation and their request
  * is auto-approved rather than being left permanently pending.
  */
+/**
+ * The employee statuses from which a reporting manager can NO LONGER approve.
+ *
+ * Named as a DENY list rather than an allow list on purpose. `invited` is the
+ * schema default for a new Employee row, so a great many people who are
+ * genuinely at work — anyone created by import whose status was never
+ * advanced — sit at `invited`. Reading that as "not a real manager" would
+ * silently divert a large share of ordinary leave traffic to HR, which is a
+ * worse failure than the one being fixed. An allow list does exactly that by
+ * omission; this list only ever grows by deliberate act.
+ *
+ * `probation` and `notice` are likewise absent: both are people still at
+ * work, and a manager serving notice runs their team until they go.
+ */
+const MANAGER_CANNOT_APPROVE_STATUSES = new Set(['exited', 'suspended', 'inactive']);
+
 async function buildApprovalChain(employeeId) {
   const employee = await Employee.findOne({ _id: employeeId, deletedAt: null })
     .select('reportingManagerId')
@@ -333,7 +366,7 @@ async function buildApprovalChain(employeeId) {
     _id: employee.reportingManagerId,
     deletedAt: null,
   })
-    .select('firstName lastName')
+    .select('firstName lastName status')
     .lean();
 
   /**
@@ -354,6 +387,30 @@ async function buildApprovalChain(employeeId) {
    * nobody else, since there is no manager to be.
    */
   if (!manager) return { chain: [], autoApprove: false };
+
+  /**
+   * A MANAGER WHO IS STILL ON RECORD BUT CANNOT ACT.
+   *
+   * `deletedAt` is not the only way a manager stops being able to approve.
+   * Somebody who has EXITED, been SUSPENDED, or been switched to INACTIVE at
+   * the end of offboarding keeps their employee row — it is the historical
+   * record — but their account is suspended and they will never open the
+   * approvals queue again. Routing to them left the request pending against
+   * a person who could not decide it, and told nobody else it was there.
+   *
+   * `probation` and `notice` are deliberately NOT in this set: both are
+   * people still at work, and a manager serving notice still runs their team
+   * until they go. `invited` is deliberately NOT in it either — see the
+   * set's own note.
+   *
+   * Treated as the deleted-manager case: PENDING with an empty chain, which
+   * `createRequest` routes to everybody holding `leave:approve:org` and which
+   * `decideRequest` lets only an org-scoped approver settle. Never
+   * auto-approved — that would be a decision nobody made.
+   */
+  if (MANAGER_CANNOT_APPROVE_STATUSES.has(manager.status)) {
+    return { chain: [], autoApprove: false };
+  }
 
   return {
     chain: [
@@ -633,10 +690,64 @@ export async function decideRequest(id, input, actor, context = {}) {
     });
   }
 
+  /**
+   * WHO IS DECIDING, as opposed to who was asked to.
+   *
+   * Snapshotted onto the step next to the decision itself, so the request is
+   * self-describing. Without it an HR override stamped the decision onto the
+   * MANAGER'S step and left the manager's name sitting against it — a record
+   * that read as though somebody had decided when they had not. `viaOrgOverride`
+   * in the audit meta was the only trace, and no leave screen reads AuditLog.
+   */
+  const decidedAt = new Date();
+  const decider = actor?.employeeId
+    ? await Employee.findById(actor.employeeId).select('firstName lastName').lean()
+    : null;
+  const deciderName =
+    `${decider?.firstName ?? ''} ${decider?.lastName ?? ''}`.trim()
+    || context.user?.user
+    || context.user?.email
+    || '';
+  const stamp = {
+    decision: dto.decision === 'approve' ? 'approved' : 'rejected',
+    decidedAt,
+    comment: dto.comment ?? null,
+    decidedBy: actor?.employeeId ?? null,
+    decidedByName: deciderName,
+  };
+
   if (stepIndex !== -1) {
-    chain[stepIndex].decision = dto.decision === 'approve' ? 'approved' : 'rejected';
-    chain[stepIndex].decidedAt = new Date();
-    chain[stepIndex].comment = dto.comment ?? null;
+    Object.assign(chain[stepIndex], stamp);
+  } else {
+    /**
+     * THE CHAINLESS CASE NOW LEAVES A RECORD TOO.
+     *
+     * A pending request with no chain is the deleted-manager case, decided by
+     * an org-scoped approver (see the guard above). Previously NOTHING was
+     * written to the request: `approvalChain` stayed `[]`, so the screens
+     * showed a decided request with no decision on it, no approver and no
+     * remark — the comment the approver typed was discarded outright.
+     *
+     * A synthetic level-1 step is written instead, naming the actual decider
+     * as both the approver and the decider, because here they are genuinely
+     * the same person: nobody was routed this request, HR picked it up.
+     *
+     * ONLY when the actor HAS an employee record. `approverEmployeeId` is
+     * required by the schema, and the guard at the top of this function
+     * deliberately admits an org-scoped approver who has none — a platform
+     * Super Admin account that is not an employee. Pushing a step with a null
+     * id would fail validation and turn a legitimate decision into a 500, so
+     * that case records the decision on the request's `status` and in the
+     * AuditLog exactly as it did before, and gains no step it cannot fill in.
+     */
+    if (actor?.employeeId) {
+      chain.push({
+        level: 1,
+        approverEmployeeId: actor.employeeId,
+        approverName: deciderName,
+        ...stamp,
+      });
+    }
   }
 
   // One rejection ends it; approval needs every level.
@@ -674,6 +785,33 @@ export async function decideRequest(id, input, actor, context = {}) {
       },
     },
   );
+
+  /**
+   * The approval is no longer outstanding, so retire the ask.
+   *
+   * The approver was sent an ACTIONABLE item — "Awaiting your approval" —
+   * and nothing ever took it back. It kept counting towards their unread
+   * badge and kept linking to a decision that was no longer theirs to make.
+   * After an HR override it was worse than stale: the manager's queue still
+   * claimed the request was waiting on them.
+   *
+   * Archived, not deleted — the archived view is their record of what they
+   * were asked — and `readAt` is untouched, so whether they ever saw it
+   * stays true. Addressed by entity, so a fan-out to every org approver is
+   * retired in one write.
+   *
+   * Only once the request is SETTLED. The chain is one level deep today, so
+   * a decision always settles it — but if a second level is ever added, a
+   * `pending` outcome means the next approver is now the one being asked,
+   * and retiring here would take their ask away before they saw it.
+   */
+  if (status !== 'pending') {
+    await resolveActionItems({
+      entity: 'leave_request',
+      entityId: idStr(request._id),
+      types: INBOX_TYPES.LEAVE_PENDING,
+    });
+  }
 
   /**
     * Tell the requester once the request is settled — the reference's
@@ -719,6 +857,19 @@ export async function cancelRequest(id, actor, context = {}) {
 
   await adjustBalance(request.employeeId, request.leaveTypeId, yearOf(request.startDate), {
     pending: -request.durationValue,
+  });
+
+  /**
+   * A WITHDRAWN REQUEST IS NOT A DECISION, so nobody is notified of one —
+   * but the approver was asked to decide something that no longer exists,
+   * and that ask has to go. Removing it from their queue IS how they are
+   * told; inventing a "withdrawn" notification would add a class of item
+   * the product does not have, to say something the queue already shows.
+   */
+  await resolveActionItems({
+    entity: 'leave_request',
+    entityId: idStr(request._id),
+    types: INBOX_TYPES.LEAVE_PENDING,
   });
 
   await recordAudit(

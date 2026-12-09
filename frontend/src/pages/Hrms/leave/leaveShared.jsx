@@ -80,3 +80,37 @@ export function LeaveTypeChip({ code, name, color }) {
     </span>
   );
 }
+
+/**
+ * WHO ACTUALLY DECIDED — not who the request was routed to.
+ *
+ * `approverEmployeeId` on a step is the person the request was SENT to, and
+ * for a long time it was the only name on record. An approver holding
+ * `leave:approve:org` (HR Admin, Super Admin) may decide any request and
+ * routinely does when a manager is away — and the decision was stamped onto
+ * the manager's step, so every screen showed a manager's name against a
+ * decision that manager never made. The server now records `decidedBy` on
+ * the step itself; this renders it.
+ *
+ * When the decider is not the routed approver the server sets
+ * `decidedByOverride`, and the routed name is shown too — otherwise the
+ * requester sees HR's name and has no way to tell it was an override rather
+ * than their manager having been HR all along.
+ *
+ * Renders nothing for a request with no decision yet, so it is safe to drop
+ * into a column that also holds pending rows.
+ */
+export function LeaveDecidedBy({ request }) {
+  const step = (request?.approvalChain ?? []).find((s) => s.decidedAt);
+  const name = step?.decidedByName;
+  if (!step || !name) return null;
+
+  return (
+    <span className="block truncate text-xs text-slate-500" title={name}>
+      by {name}
+      {step.decidedByOverride && step.approverName ? (
+        <span className="text-slate-400"> (for {step.approverName})</span>
+      ) : null}
+    </span>
+  );
+}

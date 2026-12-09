@@ -45,7 +45,27 @@ const MY_REQUESTS = [
     leaveTypeId: "652f0000000000000000a001", leaveTypeCode: "CL", leaveTypeName: "Casual Leave", color: "#1E5FB8",
     startDate: "2025-12-01", endDate: "2025-12-01", durationUnit: "half_day", durationValue: 0.5,
     halfDayPeriod: "first", halfDaySlots: null, dayBreakdown: null, hourFrom: null, hourTo: null,
-    reason: "Appointment", status: "approved", approvalChain: [], createdAt: "2025-11-01T00:00:00.000Z",
+    reason: "Appointment", status: "approved", createdAt: "2025-11-01T00:00:00.000Z",
+    // Decided by the manager it was routed to: decider and approver are the
+    // same person, so no override is shown.
+    approvalChain: [{
+      level: 1, approverEmployeeId: "652f0000000000000000b002", approverName: "Manager Two",
+      decision: "approved", decidedAt: "2025-11-02T00:00:00.000Z", comment: null,
+      decidedBy: "652f0000000000000000b002", decidedByName: "Manager Two", decidedByOverride: false,
+    }],
+  },
+  {
+    id: "r3", employeeId: "652f0000000000000000b001", employeeName: "Staff One", employeeCode: "SI-0002",
+    leaveTypeId: "652f0000000000000000a001", leaveTypeCode: "CL", leaveTypeName: "Casual Leave", color: "#1E5FB8",
+    startDate: "2025-10-01", endDate: "2025-10-01", durationUnit: "full_day", durationValue: 1,
+    halfDayPeriod: null, halfDaySlots: null, dayBreakdown: null, hourFrom: null, hourTo: null,
+    reason: "Dentist", status: "rejected", createdAt: "2025-09-20T00:00:00.000Z",
+    // THE OVERRIDE. Routed to the manager, decided by HR while they were away.
+    approvalChain: [{
+      level: 1, approverEmployeeId: "652f0000000000000000b002", approverName: "Manager Two",
+      decision: "rejected", decidedAt: "2025-09-21T00:00:00.000Z", comment: "Too close to year end.",
+      decidedBy: "652f0000000000000000b003", decidedByName: "Harriet HR", decidedByOverride: true,
+    }],
   },
 ];
 
@@ -193,6 +213,39 @@ describe("my leave", () => {
     const approved = screen.getByText("Appointment").closest("tr");
     expect(within(approved).getByText("0.5 days")).toBeTruthy();
     expect(within(approved).getByText("Approved")).toBeTruthy();
+  });
+
+  /**
+   * WHO DECIDED, as opposed to who it was routed to.
+   *
+   * `approverEmployeeId` is the person the request was SENT to. An approver
+   * holding `leave:approve:org` may decide any request and routinely does
+   * when a manager is away — and the decision used to be stamped onto the
+   * manager's step, so this screen showed a manager's name against a
+   * decision that manager never made.
+   */
+  it("names the person who decided, next to the outcome", async () => {
+    await open();
+
+    const row = screen.getByText("Appointment").closest("tr");
+    expect(within(row).getByText(/by Manager Two/)).toBeTruthy();
+  });
+
+  it("shows an HR override as an override, not as the manager deciding", async () => {
+    await open();
+
+    const row = screen.getByText("Dentist").closest("tr");
+    expect(within(row).getByText(/by Harriet HR/)).toBeTruthy();
+    // Without the routed name the requester sees HR and cannot tell whether
+    // this was an override or their manager having been HR all along.
+    expect(within(row).getByText(/for Manager Two/)).toBeTruthy();
+  });
+
+  it("says nothing about a decider on a request nobody has decided", async () => {
+    await open();
+
+    const pending = screen.getByText("Family function").closest("tr");
+    expect(within(pending).queryByText(/^by /)).toBeNull();
   });
 
   it("offers Cancel only on a pending request", async () => {

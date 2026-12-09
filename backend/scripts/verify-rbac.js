@@ -187,10 +187,26 @@ const PORTAL_ADDITIONS = new Set([
 // MANAGE_WORK_QUEUE_TRASH is not in it: the Trash Bin shows every deleted task
 // in the company, so a role gains it by a tick in the matrix rather than by
 // holding the Work Queue at all.
+//
+// ASSIGN_WORK_QUEUE_TASK WAS IN THIS LIST AND MUST NOT BE.
+//
+// This array is spread into DELIBERATE_ADDITIONS for Sales, Warehouse User
+// and Management - and that structure is an ALLOW-LIST: a key named there is
+// a key this script will not flag the role for holding. So while the key sat
+// here, the one guard that exists to catch "a role gained something it should
+// not" had the exact regression it was meant to catch pre-approved for three
+// roles.
+//
+// It read as PASS the whole time, because none of them hold the key today.
+// The failure mode was silence LATER: a matrix edit, a re-seeded baseline or
+// a stale roles row handing assignment back to Sales would have produced a
+// full set of green ticks and no mention of it.
+//
+// assign_work_queue_task belongs to the PC alone (plus the wildcard). It is
+// therefore not part of what a DOER holds, here or in config/permissions.js.
 const WORK_QUEUE_DOER = [
   PERMISSIONS.VIEW_WORK_QUEUE,
   PERMISSIONS.CREATE_WORK_QUEUE_TASK,
-  PERMISSIONS.ASSIGN_WORK_QUEUE_TASK,
   PERMISSIONS.EDIT_WORK_QUEUE_TASK,
   PERMISSIONS.COMPLETE_WORK_QUEUE_TASK,
   PERMISSIONS.MANAGE_WORK_QUEUE,

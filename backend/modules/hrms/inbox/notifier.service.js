@@ -189,6 +189,60 @@ export async function notifyUsers(input) {
   return notify({ ...input, to: employees.map((e) => idStr(e._id)) });
 }
 
+/**
+ * RETIRE THE ACTION ITEMS FOR SOMETHING THAT HAS BEEN SETTLED.
+ *
+ * An actionable notification ("Awaiting your approval") is a request for a
+ * decision. Once the decision exists — or the thing was withdrawn before one
+ * could be made — the request is no longer outstanding, and leaving the row
+ * live is not a harmless leftover:
+ *
+ *   - It keeps counting towards the unread badge forever, because nothing in
+ *     the product ever reads it.
+ *   - It is still a live link to a screen whose action is gone, so the
+ *     approver clicks through to a 409.
+ *   - After an ORG OVERRIDE it is actively wrong: HR has already decided, and
+ *     the manager's queue still says the decision is theirs to make.
+ *
+ * Archiving, rather than deleting, because the inbox's archived view is the
+ * recipient's own record of what they were asked. Already-archived rows are
+ * left alone so a person's own filing is never undone, and `readAt` is NOT
+ * touched: whether they ever saw it stays true.
+ *
+ * Addressed by ENTITY, not by recipient, so a fan-out to several approvers is
+ * retired by one write without the caller having to remember who it reached.
+ *
+ * @param {object}          input
+ * @param {string}          input.entity    the collection, as `notify` stored it
+ * @param {string}          input.entityId  the row it was about
+ * @param {string|string[]} [input.types]   limit to these inbox types; omitted,
+ *                                          every ACTIONABLE type for the entity
+ * @returns {Promise<number>} rows archived. Never throws — settling a request
+ *                            must not fail because its notification would not
+ *                            tidy up.
+ */
+export async function resolveActionItems(input) {
+  try {
+    const { entity, entityId, types } = input ?? {};
+    if (!entity || !entityId || !mongoose.isValidObjectId(entityId)) return 0;
+
+    const wanted = types === undefined || types === null
+      ? INBOX_TYPE_LIST.filter((t) => isActionable(t))
+      : (Array.isArray(types) ? types : [types]).filter((t) => INBOX_TYPE_LIST.includes(t));
+
+    if (wanted.length === 0) return 0;
+
+    const result = await InboxItem.updateMany(
+      { entity, entityId: oid(entityId), type: { $in: wanted }, archivedAt: null },
+      { $set: { archivedAt: new Date() } },
+    );
+    return result?.modifiedCount ?? 0;
+  } catch (error) {
+    console.error('[hrms:inbox] resolveActionItems failed:', error?.message ?? error);
+    return 0;
+  }
+}
+
 export { isActionable };
 
-export default { notify, notifyUsers };
+export default { notify, notifyUsers, resolveActionItems };

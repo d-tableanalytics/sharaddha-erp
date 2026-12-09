@@ -6,6 +6,8 @@ import app from './app.js';
 import { connectDatabase } from './config/database.js';
 import { seedBrands, loadBrands } from './utils/brandRegistry.js';
 import { describePortal } from './config/portal.js';
+// Read at boot only to REPORT the setting; the mail path reads it per call.
+import { mailEnabled as hrmsMailEnabled } from './modules/hrms/inbox/mail.service.js';
 import { bootstrapHrms } from './modules/hrms/hrms.bootstrap.js';
 import { runHrmsRetentionSweep } from './modules/hrms/retention/retention.sweep.js';
 import { runAcademyReminderSweep } from './modules/hrms/academy/reminder.service.js';
@@ -449,6 +451,40 @@ const startServer = async () => {
     console.log(describePortal());
     console.log(`[Server] Employee Portal (HRMS) backend running on port ${PORT}`);
     console.log(`[Server] Environment: ${process.env.NODE_ENV || 'development'}`);
+
+    /**
+     * SAY SO WHEN HRMS EMAIL IS OFF.
+     *
+     * `HRMS_MAIL_ENABLED` defaults to OFF, and being off used to be completely
+     * silent: no email was sent for a leave request awaiting approval, for a
+     * leave decision, or for anything else with a template, and nothing
+     * anywhere said why. An approver who did not happen to notice the in-app
+     * bell simply never learned that somebody had applied for leave.
+     *
+     * The default itself is right — outbound mail reaches people who are not
+     * looking at the application and cannot be recalled, so switching it on is
+     * a deployment decision. What was wrong was the silence, which let the
+     * setting sit unnoticed indefinitely. One line at boot is the whole fix.
+     *
+     * Also warns when the switch is on but SMTP is not configured: the shared
+     * mailer logs instead of sending in that case, which looks identical to
+     * working from inside the application.
+     */
+    if (!hrmsMailEnabled()) {
+      console.warn(
+        '[HRMS] Outbound email is OFF. Leave approvals, decisions and every other '
+          + 'HRMS inbox notification are in-app only. Set HRMS_MAIL_ENABLED=true to send them.',
+      );
+    } else if (!process.env.SMTP_HOST) {
+      console.warn(
+        '[HRMS] HRMS_MAIL_ENABLED=true but SMTP_HOST is unset — mail will be LOGGED, not sent.',
+      );
+    } else if (!process.env.APP_BASE_URL && !process.env.FRONTEND_URL) {
+      console.warn(
+        '[HRMS] HRMS mail is on but neither APP_BASE_URL nor FRONTEND_URL is set — '
+          + 'the "Open" button will be omitted from every email.',
+      );
+    }
   });
 };
 
