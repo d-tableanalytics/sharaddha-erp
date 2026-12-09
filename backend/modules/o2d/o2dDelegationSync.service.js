@@ -53,15 +53,15 @@ import {
  * mirrored off that stage. The brief reserves scheduling for the Process
  * Coordinator, so it asks the permission layer, not the stage master.
  *
- * `stageNumber` is no longer consulted and is kept in the signature only
- * because both callers have it to hand and a future per-stage rule would want
- * it; it is deliberately NOT used to widen the answer.
+ * It takes no stage number any more, and that absence is the point: the old
+ * signature had one because the answer used to depend on it. Keeping an
+ * ignored parameter would suggest a per-stage rule that no longer exists.
  *
  * Super Admin is unrestricted here as everywhere else in O2D — `hasPermission`
  * already answers true on the wildcard, and the explicit check is kept for
  * readability.
  */
-async function assertMayAssign(actor, stageNumber) { // eslint-disable-line no-unused-vars
+function assertMayAssign(actor) {
   if (isSuperAdmin(actor)) return;
   if (hasPermission(actor, PERMISSIONS.ASSIGN_O2D_STAGE)) return;
   throw new O2dWorkflowError(
@@ -79,7 +79,7 @@ async function assertMayAssign(actor, stageNumber) { // eslint-disable-line no-u
  * that says so), and a fresh mirror is created for the new assignee.
  */
 export async function assignStageToUser({ orderId, stageNumber, userId, actor, req = null }) {
-  await assertMayAssign(actor, stageNumber);
+  assertMayAssign(actor);
 
   const order = await O2dOrder.findById(orderId);
   if (!order) throw new O2dWorkflowError('That order no longer exists.', { status: 404 });
@@ -185,7 +185,7 @@ export async function assignStageToUser({ orderId, stageNumber, userId, actor, r
 
 /** Take a stage back off whoever it was assigned to, closing their mirror. */
 export async function unassignStage({ orderId, stageNumber, actor, req = null }) {
-  await assertMayAssign(actor, stageNumber);
+  assertMayAssign(actor);
 
   const order = await O2dOrder.findById(orderId);
   if (!order) throw new O2dWorkflowError('That order no longer exists.', { status: 404 });
