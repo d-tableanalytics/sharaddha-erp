@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 
@@ -49,20 +49,6 @@ export function NewOrderPage() {
   });
   const [items, setItems] = useState([{ ...EMPTY_LINE }]);
 
-  /**
-   * ── the salesperson who owns this order ─────────────────────────────────
-   *
-   * OPTIONAL, and blank means "me". The server has always stamped the person
-   * keying the order in as `salesPerson`; this field is how somebody keying a
-   * PO on a colleague's behalf says so, and leaving it alone keeps exactly the
-   * old behaviour. Legacy orders and booking-driven intake are untouched.
-   *
-   * The list is employee accounts only — the server decides that, from the
-   * same directory the Work Queue pickers read.
-   */
-  const [salesPeople, setSalesPeople] = useState([]);
-  const [salesPersonId, setSalesPersonId] = useState("");
-  const [salesSearch, setSalesSearch] = useState("");
   const [duplicate, setDuplicate] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [fieldError, setFieldError] = useState(null);
@@ -75,30 +61,11 @@ export function NewOrderPage() {
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
 
-  /**
-   * Loaded once. A failed load leaves the picker empty and the field blank,
-   * which falls back to the creator — intake must not become impossible
-   * because a lookup is down.
-   */
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const rows = await o2dApi.salesPeople();
-        if (!cancelled) setSalesPeople(rows ?? []);
-      } catch {
-        if (!cancelled) setSalesPeople([]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  const salesPersonLabel = (u) => u?.user || u?.email || "";
-  const filteredSalesPeople = useMemo(() => {
-    const q = salesSearch.trim().toLowerCase();
-    if (!q) return salesPeople;
-    return salesPeople.filter((u) => salesPersonLabel(u).toLowerCase().includes(q));
-  }, [salesPeople, salesSearch]);
+  /*
+    `GET /o2d/salespeople` is no longer called from this screen — see the note
+    beside the removed field below. The endpoint stays: OrderDrawer.jsx loads
+    the same list, lazily, for editing the salesperson on an existing order.
+  */
 
   // ── the live duplicate check ────────────────────────────────────────────
   const checkDuplicate = useCallback(async () => {
@@ -231,9 +198,9 @@ export function NewOrderPage() {
           : form.promiseDateOverrideReason.trim() || null,
         stockStatus: form.stockStatus.trim() || null,
         remarks: form.remarks.trim() || null,
-        // Omitted when blank, so the server applies its "the creator owns it"
-        // default rather than being told null explicitly.
-        salesPerson: salesPersonId || null,
+        // `salesPerson` is deliberately not sent: the server applies its
+        // "whoever keyed it in owns it" default. Set it from the order drawer
+        // when the order belongs to somebody else.
         items: lines,
       });
 
@@ -436,41 +403,23 @@ export function NewOrderPage() {
             </div>
 
             {/*
-              §5 — the salesperson this order belongs to.
+              §5 — the salesperson this order belongs to — is NOT asked for here.
 
-              A search box over the employee list rather than a bare select:
-              the list is every member of staff, and scrolling it is not how
-              anybody finds a name. Blank is a legitimate answer and means the
-              person keying this in.
+              It used to be, as a search box above a separate <select>, and the
+              two never agreed: typing a name filtered the dropdown but selected
+              nobody, and narrowing the search after choosing somebody dropped
+              the chosen option out of the list, so the select fell back to
+              "Me" and silently discarded the answer. Removed on request rather
+              than rebuilt as a combobox.
+
+              NOTHING IS LOST BY REMOVING IT. Omitting `salesPerson` is the
+              behaviour the server has always had for booking-driven intake and
+              for every order raised before this field existed: `createOrder`
+              stamps whoever keyed the order in. Naming somebody ELSE is still
+              possible — OrderDrawer.jsx edits the salesperson on an existing
+              order, gated on the same `create_o2d_order` key — so this moves
+              the correction one screen later instead of removing it.
             */}
-            <div>
-              <label className={label} htmlFor="salesPerson">
-                Salesperson
-              </label>
-              <input
-                id="salesPersonSearch"
-                className={input}
-                placeholder="Search staff by name…"
-                value={salesSearch}
-                onChange={(e) => setSalesSearch(e.target.value)}
-                aria-label="Search salespeople"
-              />
-              <select
-                id="salesPerson"
-                className={`${input} mt-2`}
-                value={salesPersonId}
-                onChange={(e) => setSalesPersonId(e.target.value)}
-              >
-                <option value="">Me ({"—"} leave blank to own this order)</option>
-                {filteredSalesPeople.map((u) => (
-                  <option key={u._id} value={u._id}>
-                    {salesPersonLabel(u)}
-                    {u.role ? ` (${u.role})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             <div>
               <label className={label} htmlFor="stockStatus">
                 Stock status

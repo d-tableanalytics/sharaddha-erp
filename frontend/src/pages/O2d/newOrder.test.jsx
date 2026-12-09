@@ -220,87 +220,80 @@ describe("intake without a booking", () => {
 });
 
 // ---------------------------------------------------------------------------
-// §5 — the salesperson
+// §5 — the salesperson, and why this screen no longer asks for it
 // ---------------------------------------------------------------------------
 
 /**
- * OPTIONAL, AND BLANK MEANS "ME".
+ * THE FIELD WAS REMOVED, AND ITS ABSENCE IS THE THING WORTH PINNING.
  *
- * The confirmed rule: the server has always stamped whoever keyed the order in
- * as its `salesPerson`, so making the field mandatory would change the meaning
- * of every order created by the existing flow and break booking-driven intake.
- * These tests pin the three answers the field can give — untouched, chosen,
- * and a list that failed to load — because only the first one is the one
- * everybody will actually exercise.
+ * It used to render a search box above a separate <select>, and the pair never
+ * agreed with each other: typing filtered the dropdown but selected nobody, and
+ * narrowing the search AFTER choosing somebody dropped the chosen <option> out
+ * of the list, leaving the select with a value matching no option — so the
+ * answer was silently discarded on the way to submit. Removed rather than
+ * rebuilt as a combobox.
+ *
+ * What these tests guard is the claim that removing it costs nothing: the
+ * server's long-standing default is "whoever keyed the order in owns it", which
+ * is exactly what omitting the key asks for. The payload must therefore carry
+ * NO `salesPerson` at all — not `null`, which would be a different request to
+ * make of a server that distinguishes absent from explicitly-empty — and intake
+ * must not depend on the employee lookup any more.
+ *
+ * Naming somebody else is still possible, one screen later: OrderDrawer.jsx
+ * edits the salesperson on an existing order behind the same
+ * `create_o2d_order` key. That path has its own tests and is untouched here.
  */
-describe("the salesperson field", () => {
-  test("offers the employees the server returned", async () => {
+describe("the salesperson is not asked for at intake", () => {
+  test("neither the picker nor its search box is rendered", async () => {
     at();
-    const select = await screen.findByLabelText("Salesperson");
-    await waitFor(() =>
-      expect(screen.getByRole("option", { name: /Rahul Sharma/ })).toBeTruthy(),
-    );
-    expect(screen.getByRole("option", { name: /Priya Singh/ })).toBeTruthy();
-    // Blank is a first-class choice, not an empty placeholder.
-    expect(select.value).toBe("");
+    // Awaited on something that definitely arrives, so this cannot pass merely
+    // by asserting against a form that has not finished mounting.
+    await screen.findByLabelText("Customer");
+
+    expect(screen.queryByLabelText("Salesperson")).toBeNull();
+    expect(screen.queryByLabelText("Search salespeople")).toBeNull();
+    expect(screen.queryByText(/leave blank to own this order/i)).toBeNull();
   });
 
-  test("narrows the list as you search, without losing the blank option", async () => {
+  test("the order is created without a salesPerson key, not with a null one", async () => {
     const user = userEvent.setup();
     at();
-    await screen.findByLabelText("Salesperson");
-    await waitFor(() =>
-      expect(screen.getByRole("option", { name: /Rahul Sharma/ })).toBeTruthy(),
-    );
-
-    await user.type(screen.getByLabelText("Search salespeople"), "priya");
-
-    await waitFor(() =>
-      expect(screen.queryByRole("option", { name: /Rahul Sharma/ })).toBeNull(),
-    );
-    expect(screen.getByRole("option", { name: /Priya Singh/ })).toBeTruthy();
-  });
-
-  test("sends the chosen salesperson with the order", async () => {
-    const user = userEvent.setup();
-    at();
-    await screen.findByLabelText("Salesperson");
-    await waitFor(() =>
-      expect(screen.getByRole("option", { name: /Priya Singh/ })).toBeTruthy(),
-    );
-
-    await fillRequired(user);
-    await user.type(screen.getByLabelText("Customer"), "ABC Industries");
-    await user.selectOptions(screen.getByLabelText("Salesperson"), "s2");
-    await user.click(screen.getByRole("button", { name: /create order/i }));
-
-    await waitFor(() => expect(submitted()).toBeTruthy());
-    expect(submitted().data.salesPerson).toBe("s2");
-  });
-
-  test("leaving it blank sends null, so the server applies its own default", async () => {
-    const user = userEvent.setup();
-    at();
-    await screen.findByLabelText("Salesperson");
+    await screen.findByLabelText("Customer");
 
     await fillRequired(user);
     await user.type(screen.getByLabelText("Customer"), "ABC Industries");
     await user.click(screen.getByRole("button", { name: /create order/i }));
 
     await waitFor(() => expect(submitted()).toBeTruthy());
-    expect(submitted().data.salesPerson).toBeNull();
+    // `in`, not `=== null`: absent and null are different things to the server,
+    // and only absent means "apply your own default".
+    expect("salesPerson" in submitted().data).toBe(false);
   });
 
-  test("a failed lookup leaves the form usable rather than blocking intake", async () => {
+  test("the employee lookup is never requested, so intake cannot be blocked by it", async () => {
     const user = userEvent.setup();
-    installTransport({ "GET /o2d/salespeople": Promise.reject(new Error("down")) });
     at();
+    await screen.findByLabelText("Customer");
 
     await fillRequired(user);
     await user.type(screen.getByLabelText("Customer"), "ABC Industries");
     await user.click(screen.getByRole("button", { name: /create order/i }));
-
     await waitFor(() => expect(submitted()).toBeTruthy());
-    expect(submitted().data.salesPerson).toBeNull();
+
+    /*
+      Asserted against the REQUESTS, not against a failing stub.
+
+      The route is still registered in `installTransport` and would resolve
+      perfectly well if anything asked for it — which is what makes this
+      meaningful: the page had every opportunity to call it and did not. A
+      rejected-promise fixture would prove less and leak an unhandled rejection
+      into the run, since nothing is left to consume it.
+
+      This is the part that used to make a down lookup everybody's problem at
+      intake. It cannot any more, because there is no call to fail.
+    */
+    const asked = sent.filter((c) => `${c.method.toUpperCase()} ${c.url}` === "GET /o2d/salespeople");
+    expect(asked).toHaveLength(0);
   });
 });
