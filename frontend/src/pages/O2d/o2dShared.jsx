@@ -176,7 +176,24 @@ export function StageTimeline({
         const active = !done && !locked;
         const isCurrent = stage.stageNumber === currentStage;
         const skipped = stage.status === STAGE_STATUS.SKIPPED;
-        const canAct = actionableStages.includes(stage.stageNumber) && isCurrent;
+        /*
+          ⚠ `&& active` is load-bearing, and the case it covers is easy to miss.
+
+          `isCurrent` alone looks sufficient — the cursor moves off a stage the
+          moment it completes. It does NOT at the end of the line: closing the
+          last stage sets `order.currentStage = LAST_STAGE` and leaves it there
+          (see `stage.engine.js`), so stage 12 is simultaneously DONE and the
+          order's current stage, and a Complete button was drawn on finished
+          work. `completeStage` refuses a terminal stage, so this was never a
+          double completion — it was an invitation to one, which is the half of
+          "prevent duplicate completion" that belongs to the screen.
+
+          Guarded on the stage's STATUS rather than on the order's, because the
+          drawer's own `order.status === OPEN` check happens to hide the stage-12
+          case and the other callers of this component have no such check. The
+          row knows whether it is finished; that is the right place to ask.
+        */
+        const canAct = actionableStages.includes(stage.stageNumber) && isCurrent && active;
         // Stage 1 is the order itself; a skip is undone by reopening its deciding stage.
         const canReopen = Boolean(onReopen) && done && !skipped && stage.stageNumber > 1;
         const last = index === stages.length - 1;
